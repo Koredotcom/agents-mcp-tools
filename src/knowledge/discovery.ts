@@ -102,13 +102,14 @@ export function readKnowledgeResource(
     return resource(
       uri,
       knowledge.operations.map(
-        ({ id, featureId, capability, scope, safety, support, validatesWith }) => ({
+        ({ id, featureId, capability, scope, safety, support, evidenceLevel, validatesWith }) => ({
           id,
           featureId,
           capability,
           scope,
           safety,
           support,
+          evidenceLevel,
           validatesWith,
         }),
       ),

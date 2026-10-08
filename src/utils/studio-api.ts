@@ -9,6 +9,20 @@ export interface StudioApiDependencies {
   fetchWithTimeout: typeof fetchWithTimeout;
 }
 
+export class StudioResponseTooLargeError extends Error {
+  readonly code = 'RESPONSE_TOO_LARGE';
+  constructor() {
+    super('Studio response exceeded the configured byte limit.');
+  }
+}
+
+export class StudioResponseBodyTimeoutError extends Error {
+  readonly code = 'RESPONSE_BODY_TIMEOUT';
+  constructor() {
+    super('Studio response body did not complete within the configured deadline.');
+  }
+}
+
 export type StudioApiResult =
   | { ok: true; body: unknown; contentType: string | null }
   | {
@@ -17,6 +31,7 @@ export type StudioApiResult =
       statusText: string;
       body: unknown;
       contentType: string | null;
+      retryAfter?: string;
     };
 
 const defaultStudioApiDependencies: StudioApiDependencies = {
@@ -55,8 +70,59 @@ export function buildStudioHeaders(ctx: DebugContext, studioBase?: string): Reco
   return headers;
 }
 
-export async function readResponseBody(response: Response): Promise<unknown> {
-  const text = await response.text().catch(() => '');
+export async function readResponseBody(
+  response: Response,
+  limits?: { maxResponseBytes: number; bodyTimeoutMs: number },
+): Promise<unknown> {
+  let text: string;
+  if (!limits) {
+    text = await response.text().catch(() => '');
+  } else {
+    const declaredLength = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declaredLength) && declaredLength > limits.maxResponseBytes) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new StudioResponseTooLargeError();
+    }
+    if (!response.body) {
+      text = '';
+    } else {
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const bodyRead = (async () => {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > limits.maxResponseBytes) throw new StudioResponseTooLargeError();
+            chunks.push(value);
+          }
+          const bytes = new Uint8Array(size);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          return new TextDecoder().decode(bytes);
+        })();
+        const timeout = new Promise<never>((_, reject) => {
+          deadline = setTimeout(
+            () => reject(new StudioResponseBodyTimeoutError()),
+            limits.bodyTimeoutMs,
+          );
+        });
+        text = await Promise.race([bodyRead, timeout]);
+      } catch (error) {
+        void reader.cancel().catch(() => undefined);
+        throw error;
+      } finally {
+        if (deadline) clearTimeout(deadline);
+        reader.releaseLock();
+      }
+    }
+  }
   if (!text) {
     return null;
   }
@@ -87,6 +153,8 @@ export async function requestStudioJson(
     timeoutMs?: number;
     headers?: Readonly<Record<string, string>>;
     responseSanitizerPolicy?: SanitizerPolicy;
+    maxResponseBytes?: number;
+    bodyTimeoutMs?: number;
   },
   dependencies: StudioApiDependencies = defaultStudioApiDependencies,
 ): Promise<StudioApiResult> {
@@ -107,18 +175,28 @@ export async function requestStudioJson(
     input.timeoutMs ?? 30_000,
   );
   const responseBody = sanitizeResponse(
-    await readResponseBody(response),
+    await readResponseBody(
+      response,
+      input.maxResponseBytes === undefined
+        ? undefined
+        : {
+            maxResponseBytes: input.maxResponseBytes,
+            bodyTimeoutMs: input.bodyTimeoutMs ?? 30_000,
+          },
+    ),
     input.responseSanitizerPolicy,
   );
 
   const contentType = response.headers.get('content-type');
   if (!response.ok) {
+    const rawRetryAfter = response.headers.get('retry-after');
     return {
       ok: false,
       status: response.status,
       statusText: response.statusText,
       body: responseBody,
       contentType,
+      ...(rawRetryAfter && rawRetryAfter.length <= 100 ? { retryAfter: rawRetryAfter } : {}),
     };
   }
 
@@ -127,7 +205,7 @@ export async function requestStudioJson(
 
 export function formatStudioFailure(
   path: string,
-  result: { status: number; statusText: string; body: unknown },
+  result: { status: number; statusText: string; body: unknown; retryAfter?: string },
   method = 'POST',
 ): string {
   return JSON.stringify(
@@ -137,6 +215,7 @@ export function formatStudioFailure(
       status: result.status,
       statusText: result.statusText,
       body: result.body,
+      ...(result.retryAfter ? { retryAfter: result.retryAfter } : {}),
       hint:
         result.status === 404
           ? 'The connected Studio API may be older than this MCP tool. Update the platform or use debug_docs for the server-owned import contract.'

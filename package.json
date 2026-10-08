@@ -1,6 +1,6 @@
 {
   "name": "@koreai/arch-mcp-tools",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Arch MCP tools for Kore.ai Agent Platform (build, evaluate, optimize, debug, analyze)",
   "type": "module",
   "license": "MIT",
@@ -39,6 +39,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "docs:tool-reference": "pnpm run build && node scripts/generate-internal-tool-reference.mjs",
+    "docs:tool-reference:check": "pnpm run build && node scripts/generate-internal-tool-reference.mjs --check",
     "dev": "tsc --watch",
     "start": "node dist/bin/mcp-debug.js",
     "typecheck": "tsc --noEmit",
@@ -49,6 +51,8 @@
     "test:coverage": "vitest run --coverage",
     "test:coverage:knowledge": "vitest run src/__tests__/knowledge-catalog.test.ts src/__tests__/operation-confidence.contract.test.ts src/__tests__/knowledge-discovery.test.ts src/__tests__/guidance-installer.test.ts --coverage --coverage.reporter=text --coverage.reporter=json-summary --coverage.reportsDirectory=coverage/knowledge --coverage.include=src/knowledge/catalog.ts --coverage.include=src/knowledge/confidence-evidence.ts --coverage.include=src/knowledge/discovery.ts --coverage.include=src/knowledge/verification-guidance.ts --coverage.include=src/guidance-installer.ts --coverage.thresholds.perFile --coverage.thresholds.statements=85 --coverage.thresholds.lines=85 --coverage.thresholds.functions=85 --coverage.thresholds.branches=85 && vitest run --coverage --coverage.reporter=text --coverage.reporter=json-summary --coverage.reportsDirectory=coverage/knowledge-seams --coverage.include=src/server.ts --coverage.include=src/tools/index.ts --coverage.thresholds.perFile --coverage.thresholds.statements=85 --coverage.thresholds.lines=85 --coverage.thresholds.functions=85 --coverage.thresholds.branches=85",
     "test:e2e:project-builder": "node scripts/run-project-builder-e2e.mjs",
+    "test:e2e:feedback-templates": "node scripts/run-feedback-template-e2e.mjs",
+    "test:e2e:complete-surfaces": "node scripts/run-complete-surfaces-e2e.mjs",
     "test:e2e:project-builder:prior": "node scripts/run-old-studio-compat.mjs",
     "test:e2e:project-builder:upgrade": "node scripts/run-actor-upgrade-compat.mjs",
     "test:e2e:session-history": "node scripts/run-session-history-e2e.mjs --config scripts/session-history-current.config.json",

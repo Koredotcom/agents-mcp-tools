@@ -792,7 +792,11 @@ describe('platform_workflows route contract', () => {
       {
         method: 'POST',
         path: '/api/projects/project-1/workflows',
-        body: { name: 'approval', type: 'cx_automation', nodes },
+        body: {
+          name: 'approval',
+          type: 'cx_automation',
+          nodes,
+        },
       },
     ],
     [
@@ -823,11 +827,12 @@ describe('platform_workflows route contract', () => {
         projectId: 'project-1',
         workflowId: 'workflow-1',
         input: { amount: 42 },
+        environment: 'staging',
       },
       {
         method: 'POST',
         path: '/api/projects/project-1/workflows/workflow-1/execute',
-        body: { input: { amount: 42 } },
+        body: { input: { amount: 42 }, environment: 'staging' },
       },
     ],
     [
@@ -920,6 +925,10 @@ describe('platform_workflows route contract', () => {
       description: 'Complete',
       edges,
     });
+    // There is one workflow contract, so no create carries a version marker.
+    expect(JSON.parse(String(create.calls[0]?.options.body))).not.toHaveProperty(
+      'workflowContractVersion',
+    );
     const list = recorderFor(jsonResponse({ success: true }));
     await platformWorkflows(
       { action: 'list', projectId: 'project-1', limit: 20, offset: 40 },
@@ -956,6 +965,325 @@ describe('platform_workflows route contract', () => {
     ).toBe(true);
   });
 
+  it('activates a published version, because publish alone does not make it live', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'activate_version',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+      version: '1.2.0',
+    });
+    const recorder = recorderFor(jsonResponse({ success: true, data: { active: true } }));
+
+    const result = JSON.parse(
+      await platformWorkflows(args, context(), recorder.workflowDependencies),
+    ) as { success: boolean };
+
+    expect(result.success).toBe(true);
+    expectRequest(recorder.calls[0], {
+      method: 'POST',
+      path: '/api/projects/project-1/workflows/workflow-1/versions/1.2.0/activate',
+      body: {},
+    });
+  });
+
+  it('deactivates a version through the same path', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'deactivate_version',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+      version: '1.2.0',
+    });
+    const recorder = recorderFor(jsonResponse({ success: true }));
+
+    await platformWorkflows(args, context(), recorder.workflowDependencies);
+
+    expectRequest(recorder.calls[0], {
+      method: 'POST',
+      path: '/api/projects/project-1/workflows/workflow-1/versions/1.2.0/deactivate',
+      body: {},
+    });
+  });
+
+  it('lists versions so a client can choose which one to activate', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'list_versions',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+    });
+    const recorder = recorderFor(jsonResponse({ success: true, data: { items: [] } }));
+
+    await platformWorkflows(args, context(), recorder.workflowDependencies);
+
+    expectRequest(recorder.calls[0], {
+      path: '/api/projects/project-1/workflows/workflow-1/versions',
+    });
+  });
+
+  it('reads an execution, because execute returns only an id', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'get_execution',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+      executionId: 'execution-9',
+    });
+    const recorder = recorderFor(
+      jsonResponse({ success: true, data: { status: 'completed', output: { ok: true } } }),
+    );
+
+    const result = JSON.parse(
+      await platformWorkflows(args, context(), recorder.workflowDependencies),
+    ) as { data: { status: string } };
+
+    expect(result.data.status).toBe('completed');
+    expectRequest(recorder.calls[0], {
+      path: '/api/projects/project-1/workflows/workflow-1/executions/execution-9',
+    });
+  });
+
+  it('lists executions with paging', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'list_executions',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+      limit: 5,
+      offset: 10,
+    });
+    const recorder = recorderFor(jsonResponse({ success: true, data: { items: [] } }));
+
+    await platformWorkflows(args, context(), recorder.workflowDependencies);
+
+    expectRequest(recorder.calls[0], {
+      path: '/api/projects/project-1/workflows/workflow-1/executions?limit=5&offset=10',
+    });
+  });
+
+  it('resolves a human step, without which the run would block forever', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'approve_step',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+      executionId: 'execution-9',
+      stepId: 'approval-1',
+      approvalComment: 'looks right',
+    });
+    const recorder = recorderFor(jsonResponse({ success: true }));
+
+    await platformWorkflows(args, context(), recorder.workflowDependencies);
+
+    expectRequest(recorder.calls[0], {
+      method: 'POST',
+      path: '/api/projects/project-1/workflows/workflow-1/executions/execution-9/steps/approval-1/approve',
+      body: { approved: true, comment: 'looks right' },
+    });
+  });
+
+  it('creates a cron trigger through the triggers API, which workflow create cannot do', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'create_trigger',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+      triggerType: 'cron',
+      triggerConfig: { cron: '0 9 * * *', tz: 'Asia/Kolkata' },
+      environment: 'dev',
+    });
+    const recorder = recorderFor(jsonResponse({ success: true, data: { id: 'trigger-1' } }));
+
+    await platformWorkflows(args, context(), recorder.workflowDependencies);
+
+    expectRequest(recorder.calls[0], {
+      method: 'POST',
+      path: '/api/projects/project-1/workflows/triggers',
+      body: {
+        workflowId: 'workflow-1',
+        triggerType: 'cron',
+        config: { cronExpression: '0 9 * * *', timezone: 'Asia/Kolkata' },
+        environment: 'dev',
+      },
+    });
+  });
+
+  it('updates a cron trigger with canonical engine configuration', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'update_trigger',
+      projectId: 'project-1',
+      triggerId: 'trigger-1',
+      triggerConfig: {
+        cron: '0 10 * * *',
+        tz: 'UTC',
+        name: 'daily-check',
+      },
+    });
+    const recorder = recorderFor(jsonResponse({ success: true }));
+
+    await platformWorkflows(args, context(), recorder.workflowDependencies);
+
+    expectRequest(recorder.calls[0], {
+      method: 'PUT',
+      path: '/api/projects/project-1/workflows/triggers/trigger-1',
+      body: {
+        config: {
+          cronExpression: '0 10 * * *',
+          timezone: 'UTC',
+          name: 'daily-check',
+        },
+      },
+    });
+  });
+
+  it('filters trigger listing by workflow when requested', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'list_triggers',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+    });
+    const recorder = recorderFor(jsonResponse({ success: true, data: [] }));
+
+    await platformWorkflows(args, context(), recorder.workflowDependencies);
+
+    expectRequest(recorder.calls[0], {
+      path: '/api/projects/project-1/workflows/triggers?workflowId=workflow-1',
+    });
+  });
+
+  it('fires a trigger with a payload', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'fire_trigger',
+      projectId: 'project-1',
+      triggerId: 'trigger-1',
+      payload: { caseId: 'case-7' },
+    });
+    const recorder = recorderFor(jsonResponse({ success: true, data: { executionId: 'e-1' } }));
+
+    await platformWorkflows(args, context(), recorder.workflowDependencies);
+
+    // The fire route treats the whole body as the payload, so the payload must
+    // NOT be wrapped — a wrapped payload binds no declared start input.
+    expectRequest(recorder.calls[0], {
+      method: 'POST',
+      path: '/api/projects/project-1/workflows/triggers/trigger-1/fire',
+      body: { caseId: 'case-7' },
+    });
+  });
+
+  it('refuses to delete a trigger without confirmation', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'delete_trigger',
+      projectId: 'project-1',
+      triggerId: 'trigger-1',
+    });
+    const recorder = recorderFor(jsonResponse({ success: true }));
+
+    const result = JSON.parse(
+      await platformWorkflows(args, context(), recorder.workflowDependencies),
+    ) as { success: boolean; needsConfirmation?: boolean };
+
+    expect(result).toMatchObject({ success: false, needsConfirmation: true });
+    expect(recorder.calls).toHaveLength(0);
+  });
+
+  it('reads webhook URLs so a webhook trigger can actually be fired', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'webhook_urls',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+    });
+    const recorder = recorderFor(jsonResponse({ success: true, data: { draft: 'https://x/y' } }));
+
+    await platformWorkflows(args, context(), recorder.workflowDependencies);
+
+    expectRequest(recorder.calls[0], {
+      path: '/api/projects/project-1/workflows/workflow-1/webhook-urls',
+    });
+  });
+
+  it('sets workflow status on update, so a workflow can leave draft', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'update',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+      status: 'active',
+    });
+    const recorder = recorderFor(jsonResponse({ success: true, data: {} }));
+
+    await platformWorkflows(args, context(), recorder.workflowDependencies);
+
+    expectRequest(recorder.calls[0], {
+      method: 'PATCH',
+      path: '/api/projects/project-1/workflows/workflow-1',
+      body: { status: 'active' },
+    });
+  });
+
+  it('declares tool parameters on create_tool so the workflow can receive input', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'create_tool',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+      toolName: 'run_refund',
+      parameters: [
+        { name: 'caseId', type: 'string', description: 'Case to refund', required: true },
+        { name: 'amount', type: 'number', description: 'Refund amount' },
+      ],
+      paramMapping: { caseId: '$.caseId', amount: '$.amount' },
+    });
+    const recorder = recorderFor(jsonResponse({ success: true, data: { id: 'tool-1' } }));
+
+    const result = JSON.parse(
+      await platformWorkflows(args, context(), recorder.workflowDependencies),
+    ) as { note?: string };
+
+    expect(result.note).toBeUndefined();
+    const body = JSON.parse(String(recorder.calls[0]?.options.body)) as {
+      parameters: Array<{ name: string; required: boolean }>;
+    };
+    expect(body.parameters).toEqual([
+      { name: 'caseId', type: 'string', description: 'Case to refund', required: true },
+      { name: 'amount', type: 'number', description: 'Refund amount', required: true },
+    ]);
+  });
+
+  it('warns when create_tool declares no parameters, because the tool then takes none', async () => {
+    const args = platformWorkflowsSchema.parse({
+      action: 'create_tool',
+      projectId: 'project-1',
+      workflowId: 'workflow-1',
+      toolName: 'run_refund',
+    });
+    const recorder = recorderFor(jsonResponse({ success: true, data: { id: 'tool-1' } }));
+
+    const result = JSON.parse(
+      await platformWorkflows(args, context(), recorder.workflowDependencies),
+    ) as { note?: string };
+
+    expect(result.note).toContain('takes no arguments');
+  });
+
+  it.each([
+    { action: 'activate_version', args: { workflowId: 'workflow-1' }, missing: 'version' },
+    { action: 'get_execution', args: { workflowId: 'workflow-1' }, missing: 'executionId' },
+    { action: 'approve_step', args: { workflowId: 'workflow-1' }, missing: 'stepId' },
+    { action: 'create_trigger', args: { workflowId: 'workflow-1' }, missing: 'triggerType' },
+    { action: 'update_trigger', args: { triggerId: 'trigger-1' }, missing: 'triggerConfig' },
+    { action: 'fire_trigger', args: {}, missing: 'triggerId' },
+    { action: 'webhook_urls', args: {}, missing: 'workflowId' },
+    { action: 'list_versions', args: {}, missing: 'workflowId' },
+  ])('names the missing argument for $action instead of calling the API', async (row) => {
+    const args = platformWorkflowsSchema.parse({
+      action: row.action,
+      projectId: 'project-1',
+      ...row.args,
+    });
+    const recorder = recorderFor(jsonResponse({ success: true }));
+
+    const result = JSON.parse(
+      await platformWorkflows(args, context(), recorder.workflowDependencies),
+    ) as { success: boolean; error: string };
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain(row.missing);
+    expect(recorder.calls).toHaveLength(0);
+  });
+
   it('guides workflow-tool versioning through publish rather than obsolete create', async () => {
     const tool = recorderFor(jsonResponse({ success: true }));
     const result = JSON.parse(
@@ -971,7 +1299,8 @@ describe('platform_workflows route contract', () => {
       ),
     ) as { nextActions: string[] };
 
-    expect(result.nextActions.join(' ')).toContain('platform_versions(action: "publish")');
+    expect(result.nextActions.join(' ')).toContain('platform_workflows(action: "publish"');
+    expect(result.nextActions.join(' ')).not.toContain('platform_versions(action: "publish")');
     expect(result.nextActions.join(' ')).not.toContain('platform_versions(action: "create")');
   });
 

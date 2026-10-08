@@ -48,6 +48,42 @@ describe('summarizeTurnOutcome', () => {
     ).toEqual({ status: 'answered', failures: [] });
   });
 
+  it('reports handled model failures instead of treating fallback text as a successful answer', () => {
+    const outcome = summarizeTurnOutcome([
+      event('agent_error_handled', {
+        errorType: 'llm_error',
+        message: 'The selected project model binding is unavailable',
+        diagnostic: { code: 'MODEL_BINDING_UNAVAILABLE' },
+        action: 'respond',
+      }),
+    ]);
+
+    expect(outcome).toEqual({
+      status: 'failed',
+      failures: [
+        {
+          type: 'agent_error_handled',
+          code: 'MODEL_BINDING_UNAVAILABLE',
+          message: 'The selected project model binding is unavailable',
+        },
+      ],
+    });
+  });
+
+  it('accepts an authored ON_ERROR response after a handled validation error', () => {
+    expect(
+      summarizeTurnOutcome([
+        event('agent_error_handled', {
+          errorType: 'validation_error',
+          message: 'Maximum validation retries reached',
+          action: 'respond',
+          handler: 'on_error',
+        }),
+        event('turn_end', {}),
+      ]),
+    ).toEqual({ status: 'answered', failures: [] });
+  });
+
   it('reads the flat error shapes runtime also emits', () => {
     const outcome = summarizeTurnOutcome([
       event('error', { errorType: 'execution_error', message: 'model unavailable' }),
@@ -76,6 +112,24 @@ describe('summarizeTurnOutcome', () => {
     );
 
     expect(outcome.status).toBe('failed');
+  });
+
+  it('applies sinceMs to serialized Runtime timestamps', () => {
+    const outcome = summarizeTurnOutcome(
+      [
+        {
+          ...event('execution.failed', { message: 'old failure' }, 1_000),
+          timestamp: '1970-01-01T00:00:01.000Z' as unknown as Date,
+        },
+        {
+          ...event('execution.failed', { message: 'new failure' }, 6_000),
+          timestamp: '1970-01-01T00:00:06.000Z' as unknown as Date,
+        },
+      ],
+      { sinceMs: 4_000 },
+    );
+
+    expect(outcome.failures).toEqual([{ type: 'execution.failed', message: 'new failure' }]);
   });
 
   it('deduplicates repeated identical failures', () => {

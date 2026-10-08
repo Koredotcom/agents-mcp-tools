@@ -31,8 +31,16 @@ describe('Session Analysis', () => {
       activeSessionId?: string;
       session?: Record<string, unknown>;
       traces?: TraceEventWithId[];
+      runtimeResponse?: Record<string, unknown>;
     }): DebugContext {
       return {
+        httpClient: {
+          getBoundedJson: vi.fn(async () => ({
+            status: 200,
+            statusText: 'OK',
+            body: overrides.runtimeResponse ?? {},
+          })),
+        },
         sessionStore: {
           getActiveSessionId: vi.fn(() => overrides.activeSessionId),
           getSession: vi.fn(() => overrides.session),
@@ -91,6 +99,74 @@ describe('Session Analysis', () => {
       );
 
       expect(result.agentName).toBe('unknown');
+    });
+
+    test('analyzes an ended Runtime session without a live local session', async () => {
+      const runtimeResponse = {
+        success: true,
+        analysis: { summary: { totalEvents: 3 }, currentState: { phase: 'failed' } },
+        _meta: {
+          evidence: {
+            source: 'runtime.session.analysis',
+            completeness: 'partial',
+            asOf: '2026-09-15T00:00:00.000Z',
+            warnings: [{ source: 'clickhouse', code: 'DEGRADED', message: 'Trace store partial' }],
+          },
+        },
+      };
+      const fixture = context({ runtimeResponse });
+
+      const result = JSON.parse(
+        await analyzeSession(
+          { source: 'historical', projectId: 'project/1', sessionId: 'ended/1' },
+          fixture,
+        ),
+      );
+
+      expect(fixture.httpClient.getBoundedJson).toHaveBeenCalledWith(
+        '/api/projects/project%2F1/sessions/ended%2F1/analysis',
+        { timeoutMs: 10_000, maxResponseBytes: 2 * 1024 * 1024 },
+      );
+      expect(result).toMatchObject({
+        success: true,
+        source: 'historical',
+        sessionId: 'ended/1',
+        analysis: runtimeResponse.analysis,
+        evidence: {
+          source: 'runtime.session.analysis',
+          completeness: 'partial',
+          asOf: '2026-09-15T00:00:00.000Z',
+        },
+      });
+    });
+
+    test('reports unavailable evidence when the historical Runtime read fails', async () => {
+      const fixture = context({});
+      vi.mocked(fixture.httpClient.getBoundedJson).mockRejectedValue(new Error('connection lost'));
+
+      const result = JSON.parse(
+        await analyzeSession(
+          { source: 'historical', projectId: 'project', sessionId: 'ended' },
+          fixture,
+        ),
+      );
+
+      expect(result).toMatchObject({
+        success: false,
+        source: 'historical',
+        evidence: { source: 'runtime.analysis', completeness: 'unavailable' },
+      });
+      expect(result.evidence.errors[0].code).toBe('NETWORK_ERROR');
+    });
+
+    test('requires an explicit project and session for historical analysis', async () => {
+      const result = JSON.parse(await analyzeSession({ source: 'historical' }, context({})));
+
+      expect(result).toMatchObject({
+        success: false,
+        evidence: { completeness: 'unavailable' },
+      });
+      expect(result.error).toContain('projectId and sessionId are required');
     });
   });
 

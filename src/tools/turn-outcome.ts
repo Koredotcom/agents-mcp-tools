@@ -25,7 +25,7 @@ export interface TurnFailure {
 }
 
 export interface TurnOutcome {
-  status: 'answered' | 'failed';
+  status: 'answered' | 'failed' | 'unknown';
   failures: TurnFailure[];
 }
 
@@ -60,9 +60,18 @@ function readFailure(event: TraceEventWithId): TurnFailure | null {
   const data = asRecord(event.data) ?? {};
   const nested = asRecord(data.error);
 
-  const code = readString(nested?.code) ?? readString(data.code) ?? readString(data.errorType);
+  const diagnostic = asRecord(data.diagnostic);
+  const code =
+    readString(nested?.code) ??
+    readString(diagnostic?.code) ??
+    readString(data.code) ??
+    readString(data.errorCode) ??
+    readString(data.errorType);
   const message =
-    readString(nested?.message) ?? readString(data.message) ?? readString(data.reason);
+    readString(nested?.message) ??
+    readString(diagnostic?.message) ??
+    readString(data.message) ??
+    readString(data.reason);
 
   if (!code && !message) {
     return null;
@@ -77,6 +86,17 @@ function readFailure(event: TraceEventWithId): TurnFailure | null {
 
 function isSameFailure(a: TurnFailure, b: TurnFailure): boolean {
   return a.type === b.type && a.code === b.code && a.message === b.message;
+}
+
+function timestampMs(value: unknown): number {
+  if (value instanceof Date) {
+    return value.getTime();
+  }
+  if (typeof value === 'number' || typeof value === 'string') {
+    const parsed = new Date(value).getTime();
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
+  }
+  return Number.NaN;
 }
 
 /**
@@ -97,11 +117,18 @@ export function summarizeTurnOutcome(
     if (failures.length >= MAX_REPORTED_FAILURES) {
       break;
     }
-    if (!TURN_FAILURE_TYPES.includes(event.type)) {
+    if (
+      !TURN_FAILURE_TYPES.includes(event.type) &&
+      !(event.type === 'agent_error_handled' && asRecord(event.data)?.errorType === 'llm_error')
+    ) {
       continue;
     }
     if (sinceMs !== undefined) {
-      const at = event.timestamp instanceof Date ? event.timestamp.getTime() : Number.NaN;
+      // Runtime trace frames are serialized over WebSocket and persisted
+      // historical rows are commonly ISO strings, even though the MCP-side
+      // type normalizes live fixtures to Date. Parse both forms so a previous
+      // turn's durable failure cannot be attributed to the current request.
+      const at = timestampMs(event.timestamp);
       if (Number.isFinite(at) && at < sinceMs) {
         continue;
       }

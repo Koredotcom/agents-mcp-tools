@@ -146,9 +146,14 @@ export class MCPDebugServer {
 
     this.sessionStore = new SessionStore();
     this.traceStore = new TraceStore();
+    // Releasing a dedicated transport must NOT destroy the session identity.
+    // Runtime keeps the loaded session addressable after the socket goes, so
+    // the caller's session ID stays valid and the store prunes on its own
+    // bounds instead. Dropping identity here reported live sessions as
+    // "Session not found" (ABLP-4438).
     this.sessionConnections = new SessionConnectionRegistry(this.wsClient, {
       configureClient: (client) => this.setupWebSocketHandlers(client, false),
-      onEvict: (sessionId) => this.sessionStore.deleteSession(sessionId),
+      onEvict: (sessionId, release) => this.sessionStore.markTransportReleased(sessionId, release),
     });
     this.projectBuilderRegistry = options.projectBuilderProviders
       ? createProjectBuilderDomainRegistry(options.projectBuilderProviders)
@@ -223,6 +228,16 @@ export class MCPDebugServer {
     client.onAgentLoaded = (sessionId, agent) => {
       // Session is created in the loadAgent tool handler
       this.sessionStore.updateAgentDetails(sessionId, agent);
+    };
+
+    // Runtime gave this session to another client. Record it on the identity
+    // now rather than waiting for a later lookup to infer it from a dead
+    // socket, so the reason is stated instead of guessed (ABLP-4438).
+    client.onSessionReplaced = (sessionId) => {
+      this.sessionStore.markTransportReleased(sessionId, {
+        at: new Date(),
+        reason: 'superseded',
+      });
     };
 
     // Handle connection status

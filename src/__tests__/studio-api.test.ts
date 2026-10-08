@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   buildStudioHeaders,
   deriveStudioUrl,
+  formatStudioFailure,
   postStudioJson,
   readResponseBody,
   requestStudioJson,
+  StudioResponseTooLargeError,
+  StudioResponseBodyTimeoutError,
 } from '../utils/studio-api.js';
 import type { DebugContext } from '../tools/index.js';
 
@@ -59,6 +62,61 @@ describe('buildStudioHeaders', () => {
 });
 
 describe('requestStudioJson', () => {
+  const boundedContext = {
+    httpClient: {
+      getBaseUrl: () => 'http://localhost:3112',
+      getAuthToken: () => 'test-token',
+    },
+  } as unknown as DebugContext;
+
+  it('rejects declared and streamed oversized responses without exposing the body', async () => {
+    const declared = requestStudioJson(
+      boundedContext,
+      { method: 'GET', path: '/api/test', maxResponseBytes: 8 },
+      {
+        fetchWithTimeout: async () =>
+          new Response('private_key=secret', { headers: { 'Content-Length': '18' } }),
+      },
+    );
+    await expect(declared).rejects.toBeInstanceOf(StudioResponseTooLargeError);
+
+    const streamed = requestStudioJson(
+      boundedContext,
+      { method: 'GET', path: '/api/test', maxResponseBytes: 8 },
+      {
+        fetchWithTimeout: async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('private_'));
+                controller.enqueue(new TextEncoder().encode('key=secret'));
+                controller.close();
+              },
+            }),
+          ),
+      },
+    );
+    await expect(streamed).rejects.toBeInstanceOf(StudioResponseTooLargeError);
+  });
+
+  it('times out a response body that stalls after headers', async () => {
+    const stalled = requestStudioJson(
+      boundedContext,
+      { method: 'GET', path: '/api/test', maxResponseBytes: 1024, bodyTimeoutMs: 20 },
+      {
+        fetchWithTimeout: async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{'));
+              },
+            }),
+          ),
+      },
+    );
+    await expect(stalled).rejects.toBeInstanceOf(StudioResponseBodyTimeoutError);
+  });
+
   it('routes builder requests to an explicit split-port Studio origin', async () => {
     const calls: string[] = [];
     const ctx = {
@@ -111,5 +169,37 @@ describe('requestStudioJson', () => {
       options: { method: 'POST', body: '{"ok":true}' },
       timeoutMs: 30_000,
     });
+  });
+
+  it('treats a failed body read as empty and preserves the existing 404 guidance', async () => {
+    const unreadable = new Response(
+      new ReadableStream({
+        pull() {
+          throw new Error('private_key=secret');
+        },
+      }),
+    );
+    expect(await readResponseBody(unreadable)).toBeNull();
+    const failure = formatStudioFailure('/api/missing', {
+      status: 404,
+      statusText: 'Not Found',
+      body: { token: 'secret' },
+    });
+    expect(JSON.parse(failure)).toMatchObject({ success: false, status: 404 });
+    expect(failure).toContain('import contract');
+    expect(failure).not.toContain('secret');
+  });
+
+  it('preserves Retry-After in the shared Studio failure formatter', () => {
+    expect(
+      JSON.parse(
+        formatStudioFailure('/api/projects/p/integrations', {
+          status: 429,
+          statusText: 'Too Many Requests',
+          body: { error: 'Rate limited' },
+          retryAfter: '23',
+        }),
+      ),
+    ).toMatchObject({ success: false, status: 429, retryAfter: '23' });
   });
 });

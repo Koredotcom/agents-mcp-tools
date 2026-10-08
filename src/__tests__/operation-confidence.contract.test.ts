@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import {
   FOCUSED_OPERATION_TEST_SOURCE,
   OPERATION_CONFIDENCE_EVIDENCE,
@@ -56,6 +57,53 @@ describe('operation confidence focused evidence', () => {
                 },
               },
             });
+          }
+          if (operationId === 'debug_session_history:list') {
+            return Response.json({
+              success: true,
+              total: 0,
+              offset: 1,
+              limit: 1,
+              sessions: [],
+              _meta: {
+                evidence: {
+                  source: 'runtime.sessions',
+                  completeness: 'complete',
+                  asOf: '2026-08-20T00:00:00.000Z',
+                },
+              },
+            });
+          }
+          if (operationId === 'debug_session_history:get') {
+            return Response.json({
+              success: true,
+              total: 0,
+              offset: 1,
+              limit: 1,
+              traces: [],
+              _meta: {
+                source: 'runtime.traces',
+                event_count: 0,
+                is_truncated: false,
+                source_chain: ['runtime.traces'],
+              },
+            });
+          }
+          if (operationId === 'platform_agents:get_prompt_ref') {
+            return Response.json({
+              agent: { name: 'agentName-1', systemPromptLibraryRef: null },
+              canEdit: true,
+            });
+          }
+          if (
+            operationId.startsWith('platform_knowledge_bases:') &&
+            (init?.method ?? 'GET') === 'GET'
+          ) {
+            const path = new URL(url).pathname;
+            if (/^\/api\/search-ai\/knowledge-bases\/[^/]+$/.test(path))
+              return Response.json({ knowledgeBase: { projectId: 'projectId-1' } });
+            if (/^\/api\/search-ai\/indexes\/[^/]+$/.test(path))
+              return Response.json({ index: { projectId: 'projectId-1' } });
           }
           return Response.json(
             capability
@@ -140,6 +188,51 @@ function sampleInput(
   const value = sampleValue(selected, 'root');
   if (!isRecord(value)) throw new Error(`Operation schema is not an object for ${action}`);
   value.action = action;
+  if (operationId === 'platform_feedback_templates:create') {
+    value.definition = {
+      name: 'Post_Chat_NPS',
+      ratingType: 'thumbs',
+      strings: { prompt: 'How did we do?' },
+      comment: { visibility: 'never' },
+      voiceCapture: 'not_on_voice',
+      followUp: { enabled: false, answerType: 'text' },
+      expiresAfterSeconds: 300,
+    };
+  }
+  if (operationId === 'platform_feedback_templates:update') {
+    value.patch = { strings: { prompt: 'Updated wording' }, expiresAfterSeconds: 300 };
+  }
+  if (operationId === 'platform_external_agents:create') {
+    value.definition = {
+      name: 'PartnerAgent',
+      endpoint: 'https://partner.example.test/a2a',
+      protocol: 'a2a',
+      authType: 'none',
+    };
+  }
+  if (operationId === 'platform_external_agents:update') {
+    value.patch = { endpoint: 'https://partner.example.test/a2a' };
+  }
+  if (operationId === 'platform_alerts:create') {
+    value.rule = {
+      name: 'Errors',
+      metricId: 'agent.error_rate',
+      subject: 'agent',
+      condition: 'gt',
+      threshold: 5,
+      channels: [{ type: 'email', config: { recipients: ['ops@example.test'] } }],
+    };
+  }
+  if (operationId === 'platform_alerts:update') {
+    value.patch = { threshold: 10 };
+  }
+  if (
+    operationId === 'platform_prompt_library:test' ||
+    operationId === 'platform_prompt_library:experiment'
+  ) {
+    const request = value.request as Record<string, unknown>;
+    request.variables = {};
+  }
   if (operationId.startsWith('platform_eval_sets:') && action !== 'create' && action !== 'update') {
     delete value.target;
   }
@@ -154,6 +247,23 @@ function sampleInput(
   }
   if (operationId.startsWith('platform_integrations:')) value.scope = 'tenant';
   if (operationId === 'platform_auth_profiles:oauth_initiate') delete value.authProfileRef;
+  if (operationId.startsWith('platform_insights_generator:') && action !== 'info') {
+    const config = {
+      days: 1,
+      sessionsPerDay: 1,
+      positivity: 0.75,
+      intents: [],
+      channels: [],
+      agentNames: [],
+    };
+    value.config = config;
+    if (action === 'save') {
+      value.token = '123456.123456';
+      value.expectedConfigDigest = createHash('sha256')
+        .update(JSON.stringify(config))
+        .digest('hex');
+    }
+  }
   if (operationId === 'debug_docs:invoke') delete value.topic;
   return value;
 }
@@ -264,6 +374,15 @@ function createContext(effects: string[]): DebugContext {
     }),
     connect: async () => effects.push('ws:connect'),
     disconnect: () => effects.push('ws:disconnect'),
+    // Resume under a DIFFERENT id on purpose. Runtime returns a new id when it
+    // rebuilds the session from the database, and that branch carries the
+    // `sessionIdChanged` / `requestedSessionId` keys the verification guidance
+    // tells callers to read. Snapshotting the same-id branch locked an outcome
+    // shape that denied those keys existed (ABLP-4438).
+    resumeSession: () =>
+      queueMicrotask(() =>
+        (wsTarget.onSessionResumed as ((id: string) => void) | undefined)?.('sessionId-rebuilt'),
+      ),
     loadAgent: () =>
       queueMicrotask(() =>
         (
@@ -351,7 +470,20 @@ function createContext(effects: string[]): DebugContext {
                     source_chain: ['runtime'],
                   },
                 }
-              : { success: true, total: 0, offset: 0, limit: 1, sessions: [], _meta: {} },
+              : {
+                  success: true,
+                  total: 0,
+                  offset: 0,
+                  limit: 1,
+                  sessions: [],
+                  _meta: {
+                    evidence: {
+                      source: 'runtime.sessions',
+                      completeness: 'complete',
+                      asOf: '2026-08-20T00:00:00.000Z',
+                    },
+                  },
+                },
         };
       },
       get: async (path: string) => {
@@ -396,6 +528,10 @@ function createContext(effects: string[]): DebugContext {
       getAllSessions: () => [session],
       getDecisionLog: () => [],
       createSession: () => effects.push('session:create'),
+      // Spied because debug_resume_session RETIRES the old id. A destructive
+      // effect the locked contract cannot see is one reviewers cannot see.
+      deleteSession: () => effects.push('session:delete'),
+      markTransportAttached: () => effects.push('session:attach'),
       setActiveSession: () => effects.push('session:activate'),
       touchSession: () => effects.push('session:touch'),
     }),

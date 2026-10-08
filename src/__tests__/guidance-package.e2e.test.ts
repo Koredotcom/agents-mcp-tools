@@ -172,7 +172,7 @@ describe('published Arch MCP guidance package', () => {
       CODEX_HOME: codexHome,
     });
     try {
-      expect((await client.listTools()).tools).toHaveLength(45);
+      expect((await client.listTools()).tools).toHaveLength(60);
       expect((await client.listResources()).resources.map(({ uri }) => uri)).toEqual([
         'arch://project-builder/registry',
         'arch://project-builder/providers/workflow',
@@ -181,6 +181,7 @@ describe('published Arch MCP guidance package', () => {
         'arch://guidance/v1/operations',
         'arch://guidance/v1/dependencies',
         'arch://contract/v2/manifest',
+        'arch://contract/v2/runtime-capabilities',
       ]);
       expect(
         (await client.listResourceTemplates()).resourceTemplates.map(({ name }) => name),

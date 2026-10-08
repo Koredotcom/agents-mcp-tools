@@ -31,6 +31,59 @@ export const platformArchSopSchema = z.object({
   action: z.enum([
     'create_session',
     'get_session',
+    'list_sessions',
+    'get_journal',
+    'get_transcript',
+    'get_audit_timeline',
+    'upload_file',
+    'send_message',
+    'review_clarification',
+    'continue',
+    'create_project',
+    'recover',
+    'cancel',
+  ]),
+  sessionId: z.string().optional().describe('Arch session ID for session-scoped actions'),
+  projectId: z.string().optional().describe('Project ID for in-project Arch sessions'),
+  text: z.string().optional().describe('Message text for send_message'),
+  interactionId: z
+    .string()
+    .optional()
+    .describe('Exact pending review interaction ID for review_clarification'),
+  category: z.string().optional().describe('Exact staged-review category for review_clarification'),
+  stage: z.string().optional().describe('Exact staged-review stage label for review_clarification'),
+  phase: z.string().optional().describe('Journal phase filter for get_journal'),
+  journalType: z.string().optional().describe('Journal entry type filter for get_journal'),
+  userId: z.string().optional().describe('User filter for list_sessions'),
+  from: z.string().optional().describe('ISO-8601 start time for list_sessions'),
+  to: z.string().optional().describe('ISO-8601 end time for list_sessions'),
+  hasErrors: z.boolean().optional().describe('Filter list_sessions to sessions with errors'),
+  minCost: z.number().optional().describe('Minimum estimated cost for list_sessions'),
+  limit: z.number().int().min(1).max(100).optional().describe('Page size for list_sessions'),
+  offset: z.number().int().min(0).optional().describe('Page offset for list_sessions'),
+  fileRefs: z.array(fileRefSchema).optional().describe('Uploaded file blob refs for send_message'),
+  file: uploadFileSchema.optional().describe('File payload for upload_file'),
+  body: bodySchema.describe(
+    'Raw Studio request body override for advanced Arch session/message calls',
+  ),
+  forceNew: z
+    .boolean()
+    .optional()
+    .describe('Create a fresh session instead of reusing a visible one'),
+  force: z
+    .boolean()
+    .optional()
+    .describe('Force session creation/recovery where the Studio API supports it'),
+  surface: z.enum(['project', 'agent-editor']).optional().describe('In-project Arch surface'),
+  agentName: z.string().optional().describe('Agent editor target when surface is agent-editor'),
+  threadId: z.string().optional().describe('Arch thread ID for scoped session reuse'),
+});
+
+/** Frozen schema used only by the legacy-v1 discovery profile. */
+export const legacyPlatformArchSopSchema = z.object({
+  action: z.enum([
+    'create_session',
+    'get_session',
     'upload_file',
     'send_message',
     'continue',
@@ -84,6 +137,56 @@ export async function platformArchSop(
           undefined,
           dependencies,
         );
+      case 'list_sessions':
+        return studioRequest(
+          ctx,
+          'GET',
+          `/api/arch-ai/audit-logs/sessions${buildQuery({
+            projectId: args.projectId,
+            userId: args.userId,
+            from: args.from,
+            to: args.to,
+            hasErrors: args.hasErrors,
+            minCost: args.minCost,
+            limit: args.limit,
+            offset: args.offset,
+          })}`,
+          undefined,
+          dependencies,
+        );
+      case 'get_journal':
+        return studioRequest(
+          ctx,
+          'GET',
+          `/api/arch-ai/sessions/${requirePathId(args.sessionId, 'sessionId')}/journal${buildQuery({
+            projectId: args.projectId,
+            phase: args.phase,
+            type: args.journalType,
+          })}`,
+          undefined,
+          dependencies,
+        );
+      case 'get_transcript':
+        return studioRequest(
+          ctx,
+          'GET',
+          `/api/arch-ai/sessions/${requirePathId(args.sessionId, 'sessionId')}/transcript/download`,
+          undefined,
+          dependencies,
+          60_000,
+        );
+      case 'get_audit_timeline':
+        return studioRequest(
+          ctx,
+          'GET',
+          `/api/arch-ai/audit-logs/sessions/${requirePathId(args.sessionId, 'sessionId')}/timeline${buildQuery(
+            {
+              projectId: args.projectId,
+            },
+          )}`,
+          undefined,
+          dependencies,
+        );
       case 'upload_file':
         return studioRequest(
           ctx,
@@ -99,6 +202,15 @@ export async function platformArchSop(
           'POST',
           '/api/arch-ai/message',
           buildMessageBody(args),
+          dependencies,
+          120_000,
+        );
+      case 'review_clarification':
+        return studioRequest(
+          ctx,
+          'POST',
+          '/api/arch-ai/message',
+          buildReviewClarificationBody(args),
           dependencies,
           120_000,
         );
@@ -182,6 +294,35 @@ function buildMessageBody(args: PlatformArchSopArgs): Record<string, unknown> {
   };
   if (args.fileRefs) body.fileRefs = args.fileRefs;
   return body;
+}
+
+function buildReviewClarificationBody(args: PlatformArchSopArgs): Record<string, unknown> {
+  return {
+    sessionId: requireBodyId(args.sessionId, 'sessionId'),
+    type: 'review_clarification',
+    text: requireNonEmpty(args.text, 'text'),
+    interactionId: requireNonEmpty(args.interactionId, 'interactionId'),
+    category: requireNonEmpty(args.category, 'category'),
+    stage: requireNonEmpty(args.stage, 'stage'),
+  };
+}
+
+function buildQuery(values: Record<string, unknown>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined && value !== null && value !== '') {
+      query.set(key, String(value));
+    }
+  }
+  const encoded = query.toString();
+  return encoded ? `?${encoded}` : '';
+}
+
+function requireNonEmpty(value: string | undefined, name: string): string {
+  if (!value || value.trim().length === 0) {
+    throw new Error(`${name} is required for review_clarification.`);
+  }
+  return value;
 }
 
 function requirePathId(value: string | undefined, name: string): string {

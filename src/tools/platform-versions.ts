@@ -32,7 +32,11 @@ export const platformVersionsSchema = z.object({
     .optional()
     .describe('Authoritative working-copy source hash; derived from the agent when omitted'),
   limit: z.number().int().positive().max(100).optional().describe('Bounded read limit'),
+  offset: z.number().int().nonnegative().optional().describe('Bounded read offset'),
 });
+
+/** Frozen input contract used by the historical legacy-v1 discovery profile. */
+export const legacyPlatformVersionsSchema = platformVersionsSchema.omit({ offset: true });
 
 export type PlatformVersionsArgs = z.infer<typeof platformVersionsSchema>;
 
@@ -48,6 +52,18 @@ function requireVersion(version: string | number | undefined, action: string): s
 
 function versionString(version: string | number): string {
   return String(version);
+}
+
+function paginationQuery(
+  args: Pick<PlatformVersionsArgs, 'limit' | 'offset'>,
+  defaultLimit?: number,
+): string {
+  const params = new URLSearchParams();
+  const limit = args.limit ?? defaultLimit;
+  if (limit !== undefined) params.set('limit', String(limit));
+  if (args.offset !== undefined) params.set('offset', String(args.offset));
+  const query = params.toString();
+  return query ? `?${query}` : '';
 }
 
 function draftSourceHashFromAgentResponse(response: unknown): string {
@@ -91,7 +107,7 @@ export async function platformVersions(
       });
     }
     if (action === 'list') {
-      const data = await ctx.httpClient.get(basePath);
+      const data = await ctx.httpClient.get(`${basePath}${paginationQuery(args)}`);
       return result(true, { data: sanitizeResponse(data) });
     }
     if (action === 'publish') {
@@ -120,8 +136,9 @@ export async function platformVersions(
       return result(true, { data: sanitizeResponse(data) });
     }
     if (action === 'qualifications' || action === 'audit') {
-      const limit = args.limit ?? 100;
-      const data = await ctx.httpClient.get(`${basePath}/${version}/${action}?limit=${limit}`);
+      const data = await ctx.httpClient.get(
+        `${basePath}/${version}/${action}${paginationQuery(args, 100)}`,
+      );
       return result(true, { data: sanitizeResponse(data) });
     }
     if (args.otherVersion === undefined) {

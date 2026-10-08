@@ -5,7 +5,9 @@
  */
 
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import type { DebugContext } from './index.js';
+import { describeTransportRelease } from './transport-release.js';
 import { summarizeTurnOutcome } from './turn-outcome.js';
 
 // =============================================================================
@@ -43,7 +45,8 @@ export async function sendMessage(args: SendMessageArgs, ctx: DebugContext): Pro
   if (ctx.sessionConnections && wsClient === ctx.wsClient) {
     return JSON.stringify({
       success: false,
-      error: `Dedicated connection unavailable for session: ${sessionId}. Load the agent again.`,
+      error: `Dedicated connection unavailable for session: ${sessionId}. Reattach it with debug_resume_session; debug_load_agent would start a new conversation.`,
+      ...describeTransportRelease(ctx, sessionId),
     });
   }
 
@@ -61,15 +64,33 @@ export async function sendMessage(args: SendMessageArgs, ctx: DebugContext): Pro
   // Bound turn-failure attribution to this message: an error from an earlier
   // turn in the same session must not mark this one failed.
   const sentAtMs = Date.now();
+  const requestId = `mcp-${randomUUID()}`;
+  const sendTurn = () => {
+    // Keep compatibility with embedders that still expose the historical
+    // two-argument transport while the bundled client forwards messageId to
+    // Runtime for durable correlation.
+    if (wsClient.sendMessage.length >= 3) {
+      wsClient.sendMessage(sessionId, text, requestId);
+    } else {
+      wsClient.sendMessage(sessionId, text);
+    }
+  };
 
   if (!waitForResponse) {
     // Fire and forget
-    wsClient.sendMessage(sessionId, text);
+    sendTurn();
     return JSON.stringify({
       success: true,
+      turnStatus: 'unknown',
       sessionId,
+      requestId,
+      // Runtime currently uses the client request id as the default turn
+      // identity. Return it immediately so fire-and-forget callers have a
+      // durable lookup key even before any trace frame arrives.
+      turnId: requestId,
       message: 'Message sent (not waiting for response)',
       sentText: text,
+      retryAdvice: buildRetryAdvice(sessionId, requestId),
     });
   }
 
@@ -89,6 +110,11 @@ export async function sendMessage(args: SendMessageArgs, ctx: DebugContext): Pro
             success: false,
             error: 'Timeout waiting for response',
             partialResponse: chunks.join(''),
+            turnStatus: 'unknown',
+            sessionId,
+            requestId,
+            turnId: requestId,
+            retryAdvice: buildRetryAdvice(sessionId, requestId),
           }),
         );
       }
@@ -107,12 +133,27 @@ export async function sendMessage(args: SendMessageArgs, ctx: DebugContext): Pro
     const originalOnResponseEnd = wsClient.onResponseEnd;
     const originalOnError = wsClient.onError;
 
+    /**
+     * Whether a frame answers THIS send. Runtime echoes the caller's id as
+     * `requestMessageId`, which is the only reliable signal when more than one
+     * message is in flight on a session. An older Runtime omits it, so fall
+     * back to the historical latch rather than stranding the caller.
+     */
+    const framePresentedForThisRequest = (
+      msgSessionId: string,
+      requestMessageId: string | undefined,
+    ): boolean => {
+      if (msgSessionId !== sessionId) return false;
+      if (requestMessageId !== undefined) return requestMessageId === requestId;
+      return true;
+    };
+
     // Set up temporary handlers
-    wsClient.onResponseStart = (msgSessionId, messageId) => {
-      if (msgSessionId === sessionId) {
+    wsClient.onResponseStart = (msgSessionId, messageId, requestMessageId) => {
+      if (framePresentedForThisRequest(msgSessionId, requestMessageId)) {
         currentMessageId = messageId;
       }
-      originalOnResponseStart?.(msgSessionId, messageId);
+      originalOnResponseStart?.(msgSessionId, messageId, requestMessageId);
     };
 
     wsClient.onResponseChunk = (msgSessionId, messageId, chunk) => {
@@ -122,8 +163,11 @@ export async function sendMessage(args: SendMessageArgs, ctx: DebugContext): Pro
       originalOnResponseChunk?.(msgSessionId, messageId, chunk);
     };
 
-    wsClient.onResponseEnd = (msgSessionId, messageId, fullText) => {
-      if (msgSessionId === sessionId && messageId === currentMessageId) {
+    wsClient.onResponseEnd = (msgSessionId, messageId, fullText, requestMessageId) => {
+      if (
+        framePresentedForThisRequest(msgSessionId, requestMessageId) &&
+        messageId === currentMessageId
+      ) {
         responseText = fullText;
         clearTimeout(timeoutId);
         if (!resolved) {
@@ -136,11 +180,14 @@ export async function sendMessage(args: SendMessageArgs, ctx: DebugContext): Pro
           const outcome = summarizeTurnOutcome(ctx.traceStore.getBySession(sessionId), {
             sinceMs: sentAtMs,
           });
+          const turnId = resolveTurnId(ctx.traceStore.getBySession(sessionId), sentAtMs);
           resolve(
             JSON.stringify({
               success: outcome.status === 'answered',
               turnStatus: outcome.status,
               sessionId,
+              requestId,
+              turnId: turnId ?? requestId,
               messageId,
               sentText: text,
               response: responseText,
@@ -157,7 +204,7 @@ export async function sendMessage(args: SendMessageArgs, ctx: DebugContext): Pro
           );
         }
       }
-      originalOnResponseEnd?.(msgSessionId, messageId, fullText);
+      originalOnResponseEnd?.(msgSessionId, messageId, fullText, requestMessageId);
     };
 
     wsClient.onError = (message) => {
@@ -169,6 +216,11 @@ export async function sendMessage(args: SendMessageArgs, ctx: DebugContext): Pro
           JSON.stringify({
             success: false,
             error: message,
+            turnStatus: 'unknown',
+            sessionId,
+            requestId,
+            turnId: requestId,
+            retryAdvice: buildRetryAdvice(sessionId, requestId),
           }),
         );
       }
@@ -176,6 +228,34 @@ export async function sendMessage(args: SendMessageArgs, ctx: DebugContext): Pro
     };
 
     // Send the message
-    wsClient.sendMessage(sessionId, text);
+    sendTurn();
   });
+}
+
+function resolveTurnId(
+  events: ReturnType<DebugContext['traceStore']['getBySession']>,
+  sinceMs: number,
+): string | undefined {
+  for (const event of events) {
+    const at = new Date(event.timestamp).getTime();
+    if (Number.isFinite(at) && at < sinceMs) continue;
+    if (typeof event.turnId === 'string' && event.turnId.length > 0) return event.turnId;
+    const dataTurnId = event.data?.turnId ?? event.data?.turn_id;
+    if (typeof dataTurnId === 'string' && dataTurnId.length > 0) return dataTurnId;
+  }
+  return undefined;
+}
+
+function buildRetryAdvice(sessionId: string, requestId: string): Record<string, unknown> {
+  return {
+    action: 'query_before_retry',
+    reason: 'The transport outcome is not proof that the turn did not execute.',
+    sessionId,
+    requestId,
+    query: {
+      tool: 'debug_session_history',
+      action: 'get',
+      note: 'Use historical traces and requestId/turnId correlation before resending.',
+    },
+  };
 }

@@ -27,12 +27,12 @@ describe('Arch operation and dependency knowledge catalog', () => {
     const catalog = createArchKnowledgeCatalog();
 
     expect(catalog.tools.map(({ name }) => name)).toEqual(tools.map(({ name }) => name));
-    expect(catalog.tools).toHaveLength(45);
+    expect(catalog.tools).toHaveLength(60);
     expect(catalog.operations.map(({ id }) => id)).toEqual(
       tools.flatMap((tool) => extractToolActions(tool).map((action) => `${tool.name}:${action}`)),
     );
     expect(new Set(catalog.operations.map(({ id }) => id)).size).toBe(catalog.operations.length);
-    expect(catalog.operations.length).toBeGreaterThan(150);
+    expect(catalog.operations).toHaveLength(326);
   });
 
   it('extracts enum, literal-union, and actionless operations from published schemas', () => {
@@ -179,6 +179,9 @@ describe('Arch operation and dependency knowledge catalog', () => {
       expect(operation.confidenceBasis).toBe(
         operation.support === 'verified' ? 'protocol-verified' : 'implementation-backed',
       );
+      expect(operation.evidenceLevel).toBe(
+        operation.support === 'verified' ? 'mcp-protocol' : 'handler-only',
+      );
     }
     for (const edge of catalog.dependencies) {
       expect(featureIds.has(edge.from)).toBe(true);
@@ -192,6 +195,27 @@ describe('Arch operation and dependency knowledge catalog', () => {
         expect(edge.evidence.some(({ kind }) => kind === 'protocol-test')).toBe(true);
       }
     }
+  });
+
+  it('publishes the project-completion dependency chain and safe verification semantics', () => {
+    const catalog = createArchKnowledgeCatalog();
+    const edge = (from: string, to: string) =>
+      catalog.dependencies.find((dependency) => dependency.from === from && dependency.to === to);
+    expect(edge('external-agent-registry', 'credentials-connectors')?.kind).toBe('optional');
+    expect(edge('agent-tool-authoring', 'external-agent-registry')?.kind).toBe('optional');
+    expect(edge('alert-authoring', 'project-lifecycle')?.kind).toBe('requires');
+    expect(edge('omnichannel-authoring', 'credentials-connectors')?.kind).toBe('optional');
+    expect(
+      catalog.operations.find(({ id }) => id === 'platform_alerts:test')
+        ?.verificationExpectedEvidence,
+    ).toContain('does not prove notification delivery');
+    expect(
+      catalog.operations.find(({ id }) => id === 'platform_external_agents:create')
+        ?.verificationExpectedEvidence,
+    ).toContain('Discovery may still be running');
+    expect(
+      catalog.operations.find(({ id }) => id === 'platform_omnichannel:put_mobile')?.validatesWith,
+    ).toEqual({ tool: 'platform_omnichannel', action: 'get_mobile' });
   });
 
   it('binds every operation confidence claim to an explicit passing-test inventory', async () => {

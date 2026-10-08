@@ -17,6 +17,7 @@ const LEGACY_TOOL_NAMES = [
   'debug_load_agent',
   'debug_send_message',
   'debug_traces',
+  'debug_resume_session',
   'debug_get_current_state',
   'debug_get_span_tree',
   'debug_get_errors',
@@ -58,7 +59,17 @@ const LEGACY_TOOL_NAMES = [
   'debug_diagnose',
 ] as const;
 
-const LEGACY_DISCOVERY_SHA256 = '58bcc8847155d208d009d081f3df8a245b05c8866bdc2240666e77ca8c90c747';
+// Re-pinned for ABLP-4691. The frozen legacy contract published every nullable field as
+// `type: "string"`, which contradicted the tools' own descriptions: platform_projects
+// entryAgentName documents "set to null to clear" and platform_workflows inputSchema/outputSchema
+// document "null clears on update", while the schema told clients only a string was accepted.
+// platform_integrations metadata is a record and was advertised as a string outright.
+//
+// Updating a deliberately frozen hash is justified here because no call that ever worked changes
+// behaviour: for the string fields the new `anyOf: [string, null]` is strictly wider, and for the
+// object fields the advertised `string` was always rejected by the zod runtime anyway. The
+// correction only makes documented-but-unreachable calls reachable.
+const LEGACY_DISCOVERY_SHA256 = 'ad7e39599c5cba2651cc2e4efe98030e421d0c43217c1f5f7a9dff66ca4bb95b';
 const active: Array<{ client: Client; server: MCPDebugServer }> = [];
 const httpServers: HttpServer[] = [];
 
@@ -112,6 +123,9 @@ describe('historical session MCP compatibility baseline', () => {
       'get_runtime_config',
       'get_llm_config',
       'update_llm_config',
+      'get_model_options',
+      'get_model_selection',
+      'set_model_selection',
     ]);
   });
 
@@ -183,10 +197,14 @@ describe('historical session MCP compatibility baseline', () => {
     expect(list.properties.range.pattern).toBe('^[1-9]\\d{0,4}d$');
     expect(get.properties.sessionId).toMatchObject({ minLength: 1, maxLength: 256 });
     expect(get.properties.types).toMatchObject({ minItems: 1, maxItems: 20 });
-    for (const excluded of ['projectAgentId', 'currentProjectAgentsOnly', 'hasError', 'search']) {
+    for (const excluded of ['projectAgentId', 'currentProjectAgentsOnly', 'search']) {
       expect(list.properties).not.toHaveProperty(excluded);
       expect(get.properties).not.toHaveProperty(excluded);
     }
+    expect(list.properties.hasError).toMatchObject({ type: 'boolean' });
+    expect(list.properties.stable).toMatchObject({ type: 'boolean', default: false });
+    expect(get.properties.hasError).toMatchObject({ type: 'boolean' });
+    expect(get.properties.requestId).toMatchObject({ minLength: 1, maxLength: 128 });
   });
 
   it('returns identical structured list/get results over the real SDK protocol path', async () => {
@@ -240,6 +258,168 @@ describe('historical session MCP compatibility baseline', () => {
     ]);
   });
 
+  it('covers the historical debug family through the real SDK protocol and Runtime adapter', async () => {
+    const requests: string[] = [];
+    const baseUrl = await listeningRuntime((requestUrl, response) => {
+      requests.push(requestUrl);
+      const parsed = new URL(requestUrl, 'http://runtime.test');
+      if (parsed.pathname.endsWith('/analysis')) {
+        json(response, {
+          success: true,
+          analysis: {
+            summary: { totalEvents: 2 },
+            currentState: { phase: 'failed' },
+          },
+          _meta: {
+            evidence: {
+              source: 'runtime.session.analysis',
+              completeness: 'partial',
+              asOf: '2026-09-15T00:00:00.000Z',
+              availableCount: 2,
+              returnedCount: 2,
+              sourceChain: ['clickhouse_platform_events'],
+            },
+          },
+        });
+        return;
+      }
+      if (parsed.pathname.includes('/diagnostics/')) {
+        json(response, {
+          success: true,
+          data: {
+            status: 'degraded',
+            target: { type: 'session', id: 'session-1', agentName: 'HistoricalAgent' },
+            findings: [],
+            summary: { errors: 0, warnings: 1, infos: 0, analyzersRun: ['config'] },
+            config: { tools: { total: 1, bound: 1, failed: [] } },
+            timestamp: '2026-09-15T00:00:00.000Z',
+          },
+          _meta: { evidence: { source: 'runtime.diagnostics', completeness: 'complete' } },
+        });
+        return;
+      }
+      if (parsed.pathname.endsWith('/sessions/session-1')) {
+        json(response, {
+          success: true,
+          session: {
+            agentName: 'HistoricalAgent',
+            state: { flowState: { currentStep: 'start' } },
+            agent: {
+              name: 'HistoricalAgent',
+              type: 'agent',
+              mode: 'reasoning',
+              ir: { tools: [{ name: 'lookup' }] },
+            },
+          },
+          _meta: {
+            source: 'runtime.session',
+            event_count: 1,
+            loaded_count: 1,
+            source_chain: ['runtime.session'],
+          },
+        });
+        return;
+      }
+      if (parsed.pathname.endsWith('/traces')) {
+        json(response, {
+          success: true,
+          total: 2,
+          offset: 0,
+          limit: 1000,
+          traces: [
+            {
+              id: 'trace-error',
+              type: 'error',
+              timestamp: '2026-09-15T00:00:00.000Z',
+              agentName: 'HistoricalAgent',
+              data: { message: 'durable failure', errorType: 'TestFailure' },
+            },
+            {
+              id: 'trace-decision',
+              type: 'decision',
+              timestamp: '2026-09-15T00:00:01.000Z',
+              agentName: 'HistoricalAgent',
+              data: { decision: 'route', reason: 'rule' },
+            },
+          ],
+          _meta: {
+            source: 'clickhouse_platform_events',
+            event_count: 2,
+            loaded_count: 2,
+            available_count: 2,
+            is_truncated: false,
+            source_chain: ['clickhouse_platform_events'],
+          },
+        });
+        return;
+      }
+      json(response, { success: false, error: { code: 'NOT_FOUND', message: 'Not found' } }, 404);
+    });
+    const { client } = await connectedServer(baseUrl, 'historical-debug-family');
+
+    const analysis = await callJson(client, 'debug_analyze_session', {
+      source: 'historical',
+      projectId: 'project',
+      sessionId: 'session-1',
+    });
+    const traces = await callJson(client, 'debug_traces', {
+      source: 'historical',
+      projectId: 'project',
+      sessionId: 'session-1',
+      failureCode: 'TestFailure',
+      requestId: 'request-1',
+    });
+    const state = await callJson(client, 'debug_get_current_state', {
+      source: 'historical',
+      projectId: 'project',
+      sessionId: 'session-1',
+    });
+    const spans = await callJson(client, 'debug_get_span_tree', {
+      source: 'historical',
+      projectId: 'project',
+      sessionId: 'session-1',
+      flat: true,
+    });
+    const errors = await callJson(client, 'debug_get_errors', {
+      source: 'historical',
+      projectId: 'project',
+      sessionId: 'session-1',
+    });
+    const decisions = await callJson(client, 'debug_explain_decision', {
+      source: 'historical',
+      projectId: 'project',
+      sessionId: 'session-1',
+    });
+    const flow = await callJson(client, 'debug_get_flow_graph', {
+      source: 'historical',
+      projectId: 'project',
+      sessionId: 'session-1',
+    });
+    const diagnosis = await client.callTool({
+      name: 'debug_diagnose',
+      arguments: { projectId: 'project', sessionId: 'session-1' },
+    });
+
+    for (const result of [analysis, traces, state, spans, errors, decisions, flow]) {
+      expect(result).toMatchObject({ success: true, source: 'historical' });
+      expect(result).toHaveProperty('evidence.source');
+      expect(result).toHaveProperty('evidence.completeness');
+    }
+    const diagnosisContent = (diagnosis as unknown as { content: Array<{ text?: string }> })
+      .content;
+    expect(diagnosisContent[0]?.text).toContain('Evidence: runtime.diagnostics (complete)');
+    expect(requests).toEqual(
+      expect.arrayContaining([
+        '/api/projects/project/sessions/session-1/analysis',
+        expect.stringContaining('/api/projects/project/sessions/session-1/traces?'),
+        '/api/projects/project/sessions/session-1?includeTraces=false&includeAgentSpec=false',
+        '/api/projects/project/sessions/session-1?includeTraces=false&includeAgentSpec=true',
+        '/api/projects/project/diagnostics/sessions/session-1?depth=standard',
+      ]),
+    );
+    expect(requests.find((request) => request.includes('failure_code'))).toContain('request_id');
+  });
+
   it('marks Runtime failures as MCP errors and rejects unsupported fields before HTTP', async () => {
     let requestCount = 0;
     const baseUrl = await listeningRuntime((_requestUrl, response) => {
@@ -285,6 +465,12 @@ describe('historical session MCP compatibility baseline', () => {
       });
       expect(tool?.inputSchema).toMatchObject({ type: 'object', oneOf: [{}, {}] });
       expect(textJson(result)).toEqual({
+        _meta: {
+          evidence: expect.objectContaining({
+            source: 'runtime.sessions',
+            completeness: 'complete',
+          }),
+        },
         success: true,
         total: 0,
         offset: 0,

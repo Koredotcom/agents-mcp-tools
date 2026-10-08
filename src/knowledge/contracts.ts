@@ -17,6 +17,11 @@ export type KnowledgeSupport = 'verified' | 'implemented' | 'documented' | 'unsu
 export type DependencyAuthority = 'authoritative-live' | 'code-corroborated';
 export type DependencyKind = 'requires' | 'produces' | 'consumes' | 'optional';
 export type OperationScope = 'global' | 'tenant' | 'workspace' | 'project' | 'operation';
+export type OperationEvidenceLevel =
+  | 'handler-only'
+  | 'mcp-protocol'
+  | 'runtime-integration'
+  | 'deployed-e2e';
 export type OperationSafety =
   | 'read'
   | 'write'
@@ -25,7 +30,14 @@ export type OperationSafety =
   | 'destructive_write';
 
 export interface KnowledgeEvidence {
-  readonly kind: 'tool-registry' | 'input-schema' | 'handler' | 'focused-test' | 'protocol-test';
+  readonly kind:
+    | 'tool-registry'
+    | 'input-schema'
+    | 'handler'
+    | 'focused-test'
+    | 'protocol-test'
+    | 'runtime-integration'
+    | 'deployed-e2e';
   readonly tool: string;
   readonly action?: string;
   readonly ref: string;
@@ -63,6 +75,7 @@ export interface OperationKnowledge {
   readonly safety: OperationSafety;
   readonly support: KnowledgeSupport;
   readonly confidenceBasis: 'protocol-verified' | 'implementation-backed';
+  readonly evidenceLevel: OperationEvidenceLevel;
   readonly requires: readonly string[];
   readonly validatesWith: OperationReference;
   readonly verificationRequiredContext: readonly string[];

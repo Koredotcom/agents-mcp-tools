@@ -1,4 +1,9 @@
-import { effectiveInputSchema, tools, type ToolDefinition } from '../tools/index.js';
+import {
+  effectiveInputSchema,
+  LEGACY_TOOL_NAMES,
+  tools,
+  type ToolDefinition,
+} from '../tools/index.js';
 import { getArchCapabilityForTool } from '../tools/persona.js';
 import { createWorkflowDomainProvider } from '../project-building/domains/workflow.js';
 import {
@@ -8,11 +13,15 @@ import {
   type FeatureDependency,
   type FeatureKnowledge,
   type OperationKnowledge,
+  type OperationEvidenceLevel,
   type OperationSafety,
   type OperationScope,
   type ToolKnowledge,
 } from './contracts.js';
-import { OPERATION_CONFIDENCE_EVIDENCE } from './confidence-evidence.js';
+import {
+  OPERATION_CONFIDENCE_EVIDENCE,
+  OPERATION_EVIDENCE_LEVEL_BY_OPERATION,
+} from './confidence-evidence.js';
 import {
   MUTATION_VERIFICATION_GUIDANCE,
   verificationGuidanceForOperation,
@@ -61,6 +70,21 @@ const FEATURE_DEFINITIONS = Object.freeze({
     title: 'Workflow authoring',
     summary: 'Create, validate, publish, execute, and expose workflows as tools.',
   },
+  'durable-pipeline-authoring': {
+    title: 'Durable project pipelines',
+    summary:
+      'Discover node and trigger contracts, create project pipelines, activate and inspect runs, including analytics manifests.',
+  },
+  'ingestion-pipeline-authoring': {
+    title: 'Knowledge Base ingestion pipelines',
+    summary:
+      'Customize, validate, publish, and reindex SearchAI ingestion flows for a project Knowledge Base.',
+  },
+  'analytics-reading': {
+    title: 'Project analytics',
+    summary:
+      'Read project metrics, sessions, Insights, and pipeline analytics with explicit population filters.',
+  },
   'arch-automation': {
     title: 'Arch automation',
     summary: 'Run staged SOP and autonomous project-repair operations.',
@@ -72,6 +96,58 @@ const FEATURE_DEFINITIONS = Object.freeze({
   'agent-tool-authoring': {
     title: 'Agent and tool authoring',
     summary: 'Manage agent DSL, project tools, tables, and project configuration.',
+  },
+  'feedback-template-authoring': {
+    title: 'Feedback template authoring',
+    summary:
+      'Create and maintain project feedback templates, inspect references, and link their exact names from agent DSL.',
+  },
+  'prompt-library-authoring': {
+    title: 'Prompt Library authoring',
+    summary:
+      'Create project prompts and versions, compare and promote them, inspect references, and pin a version to an agent.',
+  },
+  'external-agent-registry': {
+    title: 'External agent registry',
+    summary:
+      'Register project A2A agents, maintain endpoint and opaque authentication references, and test connectivity.',
+  },
+  'alert-authoring': {
+    title: 'Alert authoring',
+    summary:
+      'Discover metrics, manage project alert rules, inspect evaluation history, and test a rule without delivering notifications.',
+  },
+  'omnichannel-authoring': {
+    title: 'Omnichannel authoring',
+    summary:
+      'Manage project channel settings and signed mobile webhook integrations with health, test, and credential rotation.',
+  },
+  'knowledge-base-authoring': {
+    title: 'Knowledge Base authoring',
+    summary:
+      'Create project Knowledge Bases and linked sources; inspect ingestion and bind the generated SearchAI tool to agents.',
+  },
+  'memory-authoring': {
+    title: 'Memory authoring',
+    summary: 'Inspect project memory declarations and author persistent memory rules in agent DSL.',
+  },
+  'inbox-operations': {
+    title: 'Inbox operations',
+    summary: 'Inspect and resolve authorized project human tasks produced by agents and workflows.',
+  },
+  'behavior-profile-authoring': {
+    title: 'Behaviour Profile authoring',
+    summary: 'Manage project profiles and their agent references.',
+  },
+  'guardrail-authoring': {
+    title: 'Guardrail authoring',
+    summary:
+      'Manage project policies and selected workspace providers, then verify runtime enforcement.',
+  },
+  'insights-generation': {
+    title: 'Insights Generator',
+    summary:
+      'Preview and explicitly save entitlement-gated synthetic analytics in an isolated project.',
   },
   'release-delivery': {
     title: 'Release and delivery',
@@ -161,12 +237,196 @@ const FEATURE_DEPENDENCIES = Object.freeze([
     evidence('protocol-test', 'platform_project_builder_operations', 'dependency_report'),
   ),
   dependency(
+    'feedback-template-authoring',
+    'project-lifecycle',
+    'requires',
+    'code-corroborated',
+    'Feedback templates are project-scoped resources.',
+    evidence('handler', 'platform_feedback_templates', 'list'),
+  ),
+  dependency(
+    'agent-tool-authoring',
+    'feedback-template-authoring',
+    'optional',
+    'code-corroborated',
+    'Only agents with FEEDBACK_TEMPLATE in a RICH_CONTENT: FEEDBACK block depend on a same-project template with that exact name.',
+    evidence('handler', 'platform_feedback_templates', 'references'),
+  ),
+  dependency(
+    'prompt-library-authoring',
+    'project-lifecycle',
+    'requires',
+    'code-corroborated',
+    'Prompt Library items and versions are project-scoped resources.',
+    evidence('handler', 'platform_prompt_library', 'list'),
+  ),
+  dependency(
+    'agent-tool-authoring',
+    'prompt-library-authoring',
+    'optional',
+    'code-corroborated',
+    'Only agents pinned to a Prompt Library version depend on it; Studio resolves the version and source hash.',
+    evidence('handler', 'platform_agents', 'set_prompt_ref'),
+  ),
+  dependency(
+    'external-agent-registry',
+    'project-lifecycle',
+    'requires',
+    'code-corroborated',
+    'External agent entries are project scoped.',
+    evidence('handler', 'platform_external_agents', 'list'),
+  ),
+  dependency(
+    'external-agent-registry',
+    'credentials-connectors',
+    'optional',
+    'code-corroborated',
+    'Authenticated external agents use an opaque auth profile reference, never an inline secret.',
+    evidence('handler', 'platform_external_agents', 'create'),
+  ),
+  dependency(
+    'agent-tool-authoring',
+    'external-agent-registry',
+    'optional',
+    'code-corroborated',
+    'Agent transfer to a registered external agent requires a reachable registry entry and separate handoff configuration.',
+    evidence('handler', 'platform_external_agents', 'test_connection'),
+  ),
+  dependency(
+    'alert-authoring',
+    'project-lifecycle',
+    'requires',
+    'code-corroborated',
+    'Alert metrics, rules, and history are project scoped.',
+    evidence('handler', 'platform_alerts', 'list'),
+  ),
+  dependency(
+    'alert-authoring',
+    'credentials-connectors',
+    'optional',
+    'code-corroborated',
+    'Webhook delivery can use a configured credential reference; a rule test evaluates the metric without sending a notification.',
+    evidence('handler', 'platform_alerts', 'test'),
+  ),
+  dependency(
+    'omnichannel-authoring',
+    'project-lifecycle',
+    'requires',
+    'code-corroborated',
+    'Omnichannel settings and mobile integrations are project scoped.',
+    evidence('handler', 'platform_omnichannel', 'get_settings'),
+  ),
+  dependency(
+    'omnichannel-authoring',
+    'credentials-connectors',
+    'optional',
+    'code-corroborated',
+    'Signed mobile webhook integrations use an opaque auth profile reference.',
+    evidence('handler', 'platform_omnichannel', 'put_mobile'),
+  ),
+  dependency(
+    'omnichannel-authoring',
+    'release-delivery',
+    'optional',
+    'code-corroborated',
+    'SDK channel keys and deployment are separate prerequisites for serving a built agent through a client channel.',
+    evidence('handler', 'platform_sdk_channels', 'create_channel'),
+  ),
+  dependency(
+    'knowledge-base-authoring',
+    'project-lifecycle',
+    'requires',
+    'code-corroborated',
+    'Knowledge Bases and linked SearchAI indexes are project-scoped.',
+    evidence('handler', 'platform_knowledge_bases', 'create'),
+  ),
+  dependency(
+    'durable-pipeline-authoring',
+    'project-lifecycle',
+    'requires',
+    'code-corroborated',
+    'Durable pipeline definitions and runs are project scoped.',
+    evidence('handler', 'platform_pipelines', 'list'),
+  ),
+  dependency(
+    'ingestion-pipeline-authoring',
+    'knowledge-base-authoring',
+    'requires',
+    'code-corroborated',
+    'An ingestion pipeline belongs to an existing Knowledge Base.',
+    evidence('handler', 'platform_ingestion_pipelines', 'list'),
+  ),
+  dependency(
+    'analytics-reading',
+    'project-lifecycle',
+    'requires',
+    'code-corroborated',
+    'Analytics queries require project read authorization and a bounded population.',
+    evidence('handler', 'platform_analytics', 'report'),
+  ),
+  dependency(
+    'analytics-reading',
+    'durable-pipeline-authoring',
+    'optional',
+    'code-corroborated',
+    'Custom pipeline analytics require an activated analytics manifest and produced output.',
+    evidence('handler', 'platform_pipelines', 'activate'),
+  ),
+  dependency(
+    'agent-tool-authoring',
+    'knowledge-base-authoring',
+    'optional',
+    'code-corroborated',
+    'An agent must bind the generated SearchAI tool to use indexed Knowledge Base content.',
+    evidence('handler', 'platform_knowledge_bases', 'get'),
+  ),
+  dependency(
+    'memory-authoring',
+    'agent-tool-authoring',
+    'requires',
+    'code-corroborated',
+    'Memory declarations and REMEMBER rules live in authored agent DSL.',
+    evidence('handler', 'platform_memory', 'list_declarations'),
+  ),
+  dependency(
+    'inbox-operations',
+    'workflow-authoring',
+    'optional',
+    'code-corroborated',
+    'Human workflow nodes may create Inbox tasks that can be claimed and resolved.',
+    evidence('handler', 'platform_inbox', 'list'),
+  ),
+  dependency(
+    'behavior-profile-authoring',
+    'agent-tool-authoring',
+    'optional',
+    'code-corroborated',
+    'Agents can reference a project Behaviour Profile; a new version carries later edits.',
+    evidence('handler', 'platform_behavior_profiles', 'get'),
+  ),
+  dependency(
+    'guardrail-authoring',
+    'release-delivery',
+    'optional',
+    'code-corroborated',
+    'Active policies and provider selection must be verified against deployed agent behavior.',
+    evidence('handler', 'platform_guardrails', 'list_policies'),
+  ),
+  dependency(
+    'insights-generation',
+    'project-lifecycle',
+    'requires',
+    'code-corroborated',
+    'Synthetic analytics are written into an entitled project.',
+    evidence('handler', 'platform_insights_generator', 'info'),
+  ),
+  dependency(
     'release-delivery',
     'agent-tool-authoring',
     'requires',
     'code-corroborated',
     'Version manifests capture authored agent/tool configuration.',
-    evidence('handler', 'platform_versions', 'create'),
+    evidence('handler', 'platform_versions', 'publish'),
   ),
   dependency(
     'release-delivery',
@@ -213,6 +473,9 @@ const TOOL_SEMANTICS = Object.freeze({
     requires: ['connection-context'],
   }),
   debug_traces: semantics('live-agent-debug', 'operation', { requires: ['connection-context'] }),
+  debug_resume_session: semantics('live-agent-debug', 'operation', {
+    requires: ['connection-context'],
+  }),
   debug_get_current_state: semantics('live-agent-debug', 'operation', {
     requires: ['connection-context'],
   }),
@@ -245,6 +508,21 @@ const TOOL_SEMANTICS = Object.freeze({
   platform_project_builder_operations: semantics('governed-project-building', 'operation'),
   platform_projects: semantics('project-lifecycle', 'tenant'),
   platform_workflows: semantics('workflow-authoring', 'project'),
+  platform_pipelines: semantics('durable-pipeline-authoring', 'project', {
+    limitations: [
+      'A successful test starts a run; inspect terminal run state. Analytics manifest registration occurs on activation.',
+    ],
+  }),
+  platform_ingestion_pipelines: semantics('ingestion-pipeline-authoring', 'project', {
+    limitations: [
+      'Publishing affects future ingestion. Reindex is a separate bulk operation; inspect KB document health afterward.',
+    ],
+  }),
+  platform_analytics: semantics('analytics-reading', 'project', {
+    limitations: [
+      'pipeline_report supports the Runtime built-in pipeline types only. Custom pipeline output uses platform_pipelines:output_schema and query_output. Choose knownSource to separate production, evaluation and synthetic populations.',
+    ],
+  }),
   platform_arch_sop: semantics('arch-automation', 'operation'),
   platform_arch_auto_loop: semantics('arch-automation', 'operation'),
   platform_auth_profiles: semantics('credentials-connectors', 'project', {
@@ -253,6 +531,61 @@ const TOOL_SEMANTICS = Object.freeze({
   platform_integrations: semantics('credentials-connectors', 'project'),
   platform_mcp_servers: semantics('credentials-connectors', 'project'),
   platform_agents: semantics('agent-tool-authoring', 'project'),
+  platform_feedback_templates: semantics('feedback-template-authoring', 'project', {
+    limitations: [
+      'A template alone does not display feedback; attach its exact name in agent DSL and build with project context. Reference lookup covers authored working copies, not every published version.',
+    ],
+  }),
+  platform_prompt_library: semantics('prompt-library-authoring', 'project', {
+    limitations: [
+      'A prompt does not change an agent until a version is pinned with platform_agents:set_prompt_ref and a new agent version is built. Test/experiment calls may incur provider cost.',
+    ],
+  }),
+  platform_external_agents: semantics('external-agent-registry', 'project', {
+    limitations: [
+      'Creation starts asynchronous discovery. Test connectivity and configure live transfer separately; do not send inline credentials.',
+    ],
+  }),
+  platform_alerts: semantics('alert-authoring', 'project', {
+    limitations: [
+      'Only catalog metric IDs and typed destinations are accepted. A rule test evaluates its metric but does not deliver a notification.',
+    ],
+  }),
+  platform_omnichannel: semantics('omnichannel-authoring', 'project', {
+    limitations: [
+      'A settings read may return effective defaults when no document exists. Mobile webhook health/test do not prove a live client conversation; SDK and provider channels are separate.',
+    ],
+  }),
+  platform_knowledge_bases: semantics('knowledge-base-authoring', 'project', {
+    limitations: [
+      'Creation provisions a linked index/tool but does not prove source ingestion or agent retrieval; inspect health and test after deployment.',
+    ],
+  }),
+  platform_memory: semantics('memory-authoring', 'project', {
+    limitations: [
+      'Only declarations are exposed. Sandbox-authorized memory values cannot be read or changed with an MCP project bearer.',
+    ],
+  }),
+  platform_inbox: semantics('inbox-operations', 'project', {
+    limitations: [
+      'Tasks are caller-visible under project and assignee permissions; resolution must use the authored decision.',
+    ],
+  }),
+  platform_behavior_profiles: semantics('behavior-profile-authoring', 'project', {
+    limitations: [
+      'Studio guards authored agent references; inspect published versions separately before destructive changes.',
+    ],
+  }),
+  platform_guardrails: semantics('guardrail-authoring', 'project', {
+    limitations: [
+      'Policy creation and provider selection do not prove enforcement. Verify the active policy in a deployed agent.',
+    ],
+  }),
+  platform_insights_generator: semantics('insights-generation', 'project', {
+    limitations: [
+      'Save writes new synthetic analytics and may partially succeed; never retry an ambiguous write automatically.',
+    ],
+  }),
   platform_tools: semantics('agent-tool-authoring', 'project'),
   agent_tables: semantics('agent-tool-authoring', 'project'),
   platform_config: semantics('agent-tool-authoring', 'project'),
@@ -279,6 +612,7 @@ const TOOL_OPERATION_SAFETY = Object.freeze({
   debug_send_message: rules([], ['invoke']),
   debug_traces: rules(['invoke']),
   debug_session_history: rules(['list', 'get']),
+  debug_resume_session: rules([], ['invoke']),
   debug_get_current_state: rules(['invoke']),
   debug_get_span_tree: rules(['invoke']),
   debug_get_errors: rules(['invoke']),
@@ -303,21 +637,79 @@ const TOOL_OPERATION_SAFETY = Object.freeze({
   ]),
   platform_projects: rules(['list', 'get'], ['create', 'update'], [], [], ['delete']),
   platform_workflows: rules(
-    ['list', 'get'],
-    ['create', 'update', 'execute', 'create_tool'],
+    [
+      'list',
+      'get',
+      'list_versions',
+      'list_executions',
+      'get_execution',
+      'list_human_tasks',
+      'list_triggers',
+      'webhook_urls',
+    ],
+    [
+      'create',
+      'update',
+      'execute',
+      'create_tool',
+      'activate_version',
+      'deactivate_version',
+      'approve_step',
+      'resolve_human_task',
+      'create_trigger',
+      'update_trigger',
+      'fire_trigger',
+    ],
     [],
     ['publish'],
+    ['delete', 'delete_trigger'],
+  ),
+  platform_pipelines: rules(
+    [
+      'list',
+      'get',
+      'nodes',
+      'triggers',
+      'templates',
+      'list_runs',
+      'get_run',
+      'project_runs',
+      'run_health',
+      'compare_runs',
+      'run_detail',
+      'output_schema',
+      'query_output',
+    ],
+    ['create', 'clone_template', 'update'],
+    [],
+    ['test', 'activate', 'deactivate'],
+    ['cancel_run', 'delete'],
+  ),
+  platform_ingestion_pipelines: rules(
+    ['list', 'fallback_status'],
+    ['create', 'update'],
+    [],
+    ['validate', 'test_selection', 'publish', 'reindex'],
     ['delete'],
   ),
+  platform_analytics: rules(['report', 'insights', 'pipeline_report', 'evaluated_conversations']),
   platform_arch_sop: rules(
-    ['get_session'],
-    ['create_session', 'upload_file', 'send_message', 'continue', 'create_project', 'recover'],
+    ['get_session', 'list_sessions', 'get_journal', 'get_transcript', 'get_audit_timeline'],
+    [
+      'create_session',
+      'upload_file',
+      'send_message',
+      'review_clarification',
+      'continue',
+      'create_project',
+      'recover',
+    ],
     [],
     [],
     ['cancel'],
   ),
   platform_arch_auto_loop: rules(
-    ['list', 'get'],
+    ['list', 'get', 'list_proposals'],
     ['create', 'record_decision'],
     [],
     ['execute_action'],
@@ -337,7 +729,68 @@ const TOOL_OPERATION_SAFETY = Object.freeze({
     ['test_connection', 'discover_preview', 'test_tool'],
     ['delete', 'disconnect'],
   ),
-  platform_agents: rules(['list', 'get'], ['save_dsl']),
+  platform_agents: rules(
+    ['list', 'get', 'get_prompt_ref'],
+    ['create', 'save_dsl', 'edit_dsl', 'set_prompt_ref'],
+  ),
+  platform_feedback_templates: rules(
+    ['list', 'get', 'references'],
+    ['create', 'update'],
+    [],
+    [],
+    ['delete'],
+  ),
+  platform_prompt_library: rules(
+    ['list', 'get', 'list_versions', 'get_version', 'references'],
+    ['create', 'update', 'create_version', 'update_version', 'promote_version'],
+    [],
+    ['test', 'experiment'],
+    ['delete', 'archive_version'],
+  ),
+  platform_external_agents: rules(
+    ['list', 'get'],
+    ['create', 'update'],
+    [],
+    ['test_connection'],
+    ['delete'],
+  ),
+  platform_alerts: rules(
+    ['metrics', 'list', 'history'],
+    ['create', 'update'],
+    [],
+    ['test'],
+    ['delete'],
+  ),
+  platform_omnichannel: rules(
+    ['get_settings', 'audit', 'list_mobile', 'get_mobile', 'health_mobile'],
+    ['update_settings', 'put_mobile'],
+    [],
+    ['test_mobile'],
+    ['delete_mobile', 'rotate_mobile'],
+  ),
+  platform_knowledge_bases: rules(
+    ['list', 'get', 'health', 'activity', 'list_sources', 'list_documents'],
+    ['create', 'update', 'create_source', 'add_text'],
+    [],
+    ['rebuild'],
+    ['delete', 'delete_source'],
+  ),
+  platform_memory: rules(['list_declarations']),
+  platform_inbox: rules(
+    ['list', 'get', 'responses'],
+    ['assign', 'claim'],
+    [],
+    ['notify_again', 'resolve'],
+  ),
+  platform_behavior_profiles: rules(['list', 'get'], ['create', 'update'], [], [], ['delete']),
+  platform_guardrails: rules(
+    ['list_policies', 'get_policy', 'list_providers', 'provider_impact'],
+    ['create_policy', 'update_policy', 'select_provider', 'update_scanners'],
+    [],
+    ['activate_policy'],
+    ['delete_policy', 'deselect_provider'],
+  ),
+  platform_insights_generator: rules(['info'], [], [], ['dry_run', 'save']),
   platform_versions: rules(
     ['list', 'get', 'diff', 'qualifications', 'audit'],
     ['create'],
@@ -395,8 +848,14 @@ const TOOL_OPERATION_SAFETY = Object.freeze({
     ['cancel'],
   ),
   platform_config: rules(
-    ['get_settings', 'get_runtime_config', 'get_llm_config'],
-    ['update_settings', 'update_llm_config'],
+    [
+      'get_settings',
+      'get_runtime_config',
+      'get_llm_config',
+      'get_model_options',
+      'get_model_selection',
+    ],
+    ['update_settings', 'update_llm_config', 'set_model_selection'],
   ),
   platform_workspaces: rules(['list', 'current'], [], ['switch']),
 } satisfies Record<string, SafetyRules>);
@@ -418,7 +877,34 @@ export function createArchKnowledgeCatalog(
 
   const definitionNames = definitions.map(({ name }) => name);
   const semanticNames = Object.keys(TOOL_SEMANTICS);
-  assertSameSet('tool knowledge', definitionNames, semanticNames);
+  const isLegacyProfile =
+    definitionNames.length === LEGACY_TOOL_NAMES.length &&
+    definitionNames.every((name, index) => name === LEGACY_TOOL_NAMES[index]);
+  assertSameSet(
+    'tool knowledge',
+    definitionNames,
+    isLegacyProfile
+      ? semanticNames.filter(
+          (name) =>
+            ![
+              'platform_feedback_templates',
+              'platform_prompt_library',
+              'platform_external_agents',
+              'platform_alerts',
+              'platform_omnichannel',
+              'platform_knowledge_bases',
+              'platform_memory',
+              'platform_inbox',
+              'platform_behavior_profiles',
+              'platform_guardrails',
+              'platform_insights_generator',
+              'platform_pipelines',
+              'platform_ingestion_pipelines',
+              'platform_analytics',
+            ].includes(name),
+        )
+      : semanticNames,
+  );
   const derivedOperationIds = definitions.flatMap((definition) =>
     extractToolActions(definition).map((action) => `${definition.name}:${action}`),
   );
@@ -437,29 +923,35 @@ export function createArchKnowledgeCatalog(
     buildToolKnowledge(tool, activeConfidenceEvidence),
   );
   const operations = toolKnowledge.flatMap(({ operations: entries }) => entries);
+  const activeFeatureIds = new Set(toolKnowledge.map(({ featureId }) => featureId));
+  const activeDependencies = FEATURE_DEPENDENCIES.filter(
+    ({ from, to }) => activeFeatureIds.has(from) && activeFeatureIds.has(to),
+  );
   assertSameSet(
     'mutation verification guidance',
     operations.filter(({ safety }) => safety !== 'read').map(({ id }) => id),
     Object.keys(MUTATION_VERIFICATION_GUIDANCE).filter((id) => derivedOperationIds.includes(id)),
   );
   validateOperationKnowledge(operations, activeConfidenceEvidence);
-  validateFeatureDependencies(operations);
+  validateFeatureDependencies(operations, activeDependencies);
 
-  const features = Object.entries(FEATURE_DEFINITIONS).map(([id, definition]) => {
-    const feature: FeatureKnowledge = {
-      id,
-      ...definition,
-      dependencies: FEATURE_DEPENDENCIES.filter(({ from }) => from === id),
-      tools: toolKnowledge.filter(({ featureId }) => featureId === id).map(({ name }) => name),
-    };
-    if (feature.tools.length === 0) throw new Error(`Feature has no published tools: ${id}`);
-    return deepFreeze(feature);
-  });
+  const features = Object.entries(FEATURE_DEFINITIONS)
+    .filter(([id]) => activeFeatureIds.has(id))
+    .map(([id, definition]) => {
+      const feature: FeatureKnowledge = {
+        id,
+        ...definition,
+        dependencies: activeDependencies.filter(({ from }) => from === id),
+        tools: toolKnowledge.filter(({ featureId }) => featureId === id).map(({ name }) => name),
+      };
+      if (feature.tools.length === 0) throw new Error(`Feature has no published tools: ${id}`);
+      return deepFreeze(feature);
+    });
 
   enforceCount('features', features.length, ARCH_KNOWLEDGE_LIMITS.maxFeatures);
   enforceCount('tools', toolKnowledge.length, ARCH_KNOWLEDGE_LIMITS.maxTools);
   enforceCount('operations', operations.length, ARCH_KNOWLEDGE_LIMITS.maxOperations);
-  enforceCount('dependencies', FEATURE_DEPENDENCIES.length, ARCH_KNOWLEDGE_LIMITS.maxDependencies);
+  enforceCount('dependencies', activeDependencies.length, ARCH_KNOWLEDGE_LIMITS.maxDependencies);
 
   const catalog: ArchKnowledgeCatalog = deepFreeze({
     schemaVersion: ARCH_KNOWLEDGE_SCHEMA_VERSION,
@@ -467,7 +959,7 @@ export function createArchKnowledgeCatalog(
     features,
     tools: toolKnowledge,
     operations,
-    dependencies: [...FEATURE_DEPENDENCIES],
+    dependencies: [...activeDependencies],
   });
   if (definitions === tools) {
     defaultCatalog = catalog;
@@ -511,6 +1003,8 @@ function buildToolKnowledge(
     const confidence = confidenceEvidence[id];
     if (!confidence) throw new Error(`Missing operation confidence evidence for ${id}`);
     const protocolVerified = confidence.protocolTestRef !== undefined;
+    const evidenceLevel: OperationEvidenceLevel =
+      OPERATION_EVIDENCE_LEVEL_BY_OPERATION[id] ?? 'handler-only';
     const explicitlyUnsupported =
       id === 'platform_versions:create' || id === 'platform_versions:promote';
     const safety = resolveSafety(tool.name, action);
@@ -529,6 +1023,7 @@ function buildToolKnowledge(
           ? 'verified'
           : 'implemented',
       confidenceBasis: protocolVerified ? 'protocol-verified' : 'implementation-backed',
+      evidenceLevel,
       requires: [
         ...new Set([...(semantic.requires ?? []), ...featureRequirements(semantic.featureId)]),
       ],
@@ -611,6 +1106,18 @@ export function validateOperationKnowledge(
     }
     if (operation.support === 'verified' && !evidenceKinds.has('protocol-test')) {
       throw new Error(`Verified operation lacks protocol evidence: ${operation.id}`);
+    }
+    if (operation.evidenceLevel === 'mcp-protocol' && !evidenceKinds.has('protocol-test')) {
+      throw new Error(`MCP protocol evidence is missing: ${operation.id}`);
+    }
+    if (
+      operation.evidenceLevel === 'runtime-integration' &&
+      !evidenceKinds.has('runtime-integration')
+    ) {
+      throw new Error(`Runtime integration evidence is missing: ${operation.id}`);
+    }
+    if (operation.evidenceLevel === 'deployed-e2e' && !evidenceKinds.has('deployed-e2e')) {
+      throw new Error(`Deployed E2E evidence is missing: ${operation.id}`);
     }
     if (
       (operation.support === 'verified') !== (operation.confidenceBasis === 'protocol-verified') ||

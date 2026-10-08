@@ -24,7 +24,7 @@ describe('guidance failure isolation', () => {
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
     active.push({ client, server });
 
-    expect((await client.listTools()).tools).toHaveLength(45);
+    expect((await client.listTools()).tools).toHaveLength(60);
     expect((await client.listResources()).resources.slice(0, 2).map(({ uri }) => uri)).toEqual([
       'arch://project-builder/registry',
       'arch://project-builder/providers/workflow',
@@ -32,7 +32,7 @@ describe('guidance failure isolation', () => {
     await expect(client.readResource({ uri: 'arch://guidance/v1/manifest' })).rejects.toThrow(
       /injected knowledge drift/,
     );
-    expect((await client.listTools()).tools).toHaveLength(45);
+    expect((await client.listTools()).tools).toHaveLength(60);
     expect(
       (await client.readResource({ uri: 'arch://project-builder/registry' })).contents,
     ).toHaveLength(1);

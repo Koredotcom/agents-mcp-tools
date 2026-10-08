@@ -12,6 +12,7 @@ import type {
   AgentState,
   AgentDetails,
   ConstructAction,
+  LoadAgentOptions,
   SessionInfo,
 } from '../types.js';
 import { DEFAULT_WS_URL } from '../constants.js';
@@ -75,6 +76,25 @@ function rawDataByteLength(data: WebSocket.RawData): number {
   return data.byteLength;
 }
 
+/** What Runtime hands back when it reattaches a session. */
+export interface ResumedSessionPayload {
+  state?: AgentState;
+  conversationHistory?: unknown[];
+  agent?: AgentDetails;
+}
+
+/**
+ * Why a transport closed. Runtime uses distinct close codes (4000 supersede,
+ * 4001 auth, 4003 tenancy, 4029 capacity); without them a deliberate close is
+ * indistinguishable from a network drop.
+ */
+export interface TransportCloseInfo {
+  code: number;
+  reason: string;
+  /** Set when this client closed the socket itself rather than Runtime. */
+  initiatedLocally: boolean;
+}
+
 export class WebSocketClient {
   private ws: WebSocket | null = null;
   private url: string;
@@ -90,20 +110,40 @@ export class WebSocketClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private intentionallyClosedSockets = new WeakSet<WebSocket>();
   private candidateSockets = new Set<WebSocket>();
+  private lastClose: TransportCloseInfo | undefined;
 
   // Event-specific callbacks
   public onTraceEvent?: (sessionId: string, event: TraceEventWithId) => void;
   public onStateUpdate?: (sessionId: string, state: AgentState) => void;
   public onAgentLoaded?: (sessionId: string, agent: AgentDetails) => void;
   public onAgentLoadError?: (error: string) => void;
-  public onResponseStart?: (sessionId: string, messageId: string) => void;
+  public onResponseStart?: (
+    sessionId: string,
+    messageId: string,
+    requestMessageId?: string,
+  ) => void;
   public onResponseChunk?: (sessionId: string, messageId: string, chunk: string) => void;
-  public onResponseEnd?: (sessionId: string, messageId: string, fullText: string) => void;
+  public onResponseEnd?: (
+    sessionId: string,
+    messageId: string,
+    fullText: string,
+    requestMessageId?: string,
+  ) => void;
   public onActionTaken?: (sessionId: string, action: ConstructAction) => void;
   public onError?: (message: string) => void;
   public onInfo?: (message: string, configured: boolean) => void;
   public onConnected?: () => void;
   public onDisconnected?: () => void;
+  /**
+   * Runtime handed this session to another client; our socket closes with 4000
+   * immediately after. Distinct from onDisconnected, which cannot say why.
+   */
+  public onSessionReplaced?: (sessionId: string, reason: string) => void;
+  /**
+   * Runtime reattached this socket to an existing session. The id can differ
+   * from the one requested if Runtime rebuilt the session from the database.
+   */
+  public onSessionResumed?: (sessionId: string, resumed?: ResumedSessionPayload) => void;
 
   // Subscription-specific callbacks
   public onTraceReplay?: (
@@ -228,8 +268,9 @@ export class WebSocketClient {
           this.handleMessage(data.toString());
         });
 
-        socket.on('close', () => {
+        socket.on('close', (code: number, reason: Buffer) => {
           const intentionallyClosed = this.intentionallyClosedSockets.delete(socket);
+          this.recordClose(code, reason, intentionallyClosed);
           if (!this.isCurrentConnection(socket, generation)) {
             settle(() => reject(new Error('WebSocket connection was superseded.')));
             return;
@@ -511,8 +552,9 @@ export class WebSocketClient {
       if (!this.isCurrentConnection(socket, generation)) return;
       this.onError?.(error.message);
     });
-    socket.on('close', () => {
+    socket.on('close', (code: number, reason: Buffer) => {
       const intentionallyClosed = this.intentionallyClosedSockets.delete(socket);
+      this.recordClose(code, reason, intentionallyClosed);
       if (!this.isCurrentConnection(socket, generation)) return;
       this.ws = null;
       this.onDisconnected?.();
@@ -584,6 +626,18 @@ export class WebSocketClient {
   /**
    * Check if connected
    */
+  /**
+   * Why this client's transport last closed, or undefined if it has not closed.
+   * Callers use this to tell a recoverable release from a terminal rejection.
+   */
+  getLastClose(): TransportCloseInfo | undefined {
+    return this.lastClose;
+  }
+
+  private recordClose(code: number, reason: Buffer, initiatedLocally: boolean): void {
+    this.lastClose = { code, reason: reason.toString(), initiatedLocally };
+  }
+
   isConnected(): boolean {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
   }
@@ -601,15 +655,34 @@ export class WebSocketClient {
   /**
    * Load an agent
    */
-  loadAgent(agentPath: string, projectId: string): void {
-    this.send({ type: 'load_agent', agentPath, projectId });
+  loadAgent(agentPath: string, projectId: string, options?: LoadAgentOptions): void {
+    this.send({
+      type: 'load_agent',
+      agentPath,
+      projectId,
+      ...(options?.deploymentId !== undefined ? { deploymentId: options.deploymentId } : {}),
+      ...(options?.environment !== undefined ? { environment: options.environment } : {}),
+      ...(options?.versionId !== undefined ? { versionId: options.versionId } : {}),
+      ...(options?.initialMessage !== undefined ? { initialMessage: options.initialMessage } : {}),
+      ...(options?.callerData !== undefined ? { callerData: options.callerData } : {}),
+      ...(options?.interactionContext !== undefined
+        ? { interactionContext: options.interactionContext }
+        : {}),
+    });
   }
 
   /**
    * Send a message to the agent
    */
-  sendMessage(sessionId: string, text: string): void {
-    this.send({ type: 'send_message', sessionId, text });
+  sendMessage(sessionId: string, text: string, messageId?: string): void {
+    this.send({ type: 'send_message', sessionId, text, ...(messageId ? { messageId } : {}) });
+  }
+
+  /**
+   * Reattach this socket to an existing Runtime session.
+   */
+  resumeSession(sessionId: string): void {
+    this.send({ type: 'resume_session', sessionId });
   }
 
   /**
@@ -688,14 +761,22 @@ export class WebSocketClient {
         case 'agent_load_error':
           this.onAgentLoadError?.(message.error);
           break;
+        case 'session_replaced':
+          this.onSessionReplaced?.(message.sessionId, message.reason);
+          break;
         case 'response_start':
-          this.onResponseStart?.(message.sessionId, message.messageId);
+          this.onResponseStart?.(message.sessionId, message.messageId, message.requestMessageId);
           break;
         case 'response_chunk':
           this.onResponseChunk?.(message.sessionId, message.messageId, message.chunk);
           break;
         case 'response_end':
-          this.onResponseEnd?.(message.sessionId, message.messageId, message.fullText);
+          this.onResponseEnd?.(
+            message.sessionId,
+            message.messageId,
+            message.fullText,
+            message.requestMessageId,
+          );
           break;
         case 'action_taken':
           this.onActionTaken?.(message.sessionId, message.action);
@@ -721,6 +802,19 @@ export class WebSocketClient {
           break;
         case 'session_ended':
           this.onSessionEnded?.(message.sessionId);
+          break;
+        case 'session_resumed':
+          // Forward the whole frame. Runtime sends the authoritative state,
+          // history and agent for the reattached session here; dropping them
+          // left the debugger holding nothing until some later call refreshed
+          // it (ABLP-4438).
+          this.onSessionResumed?.(message.sessionId, {
+            ...(message.state !== undefined ? { state: message.state as AgentState } : {}),
+            ...(message.conversationHistory !== undefined
+              ? { conversationHistory: message.conversationHistory }
+              : {}),
+            ...(message.agent !== undefined ? { agent: message.agent } : {}),
+          });
           break;
         case 'session_expired':
           this.onSessionExpired?.(message.sessionId, message.reason);

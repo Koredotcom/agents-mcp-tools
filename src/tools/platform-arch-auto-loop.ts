@@ -17,6 +17,14 @@ import { validatePathParam } from '../utils/validate.js';
 const bodySchema = z.record(z.unknown()).optional();
 
 export const platformArchAutoLoopSchema = z.object({
+  action: z.enum(['list', 'create', 'get', 'list_proposals', 'execute_action', 'record_decision']),
+  projectId: z.string().describe('Project ID'),
+  runId: z.string().optional().describe('Arch Auto Loop run ID for run-scoped actions'),
+  body: bodySchema.describe('Request body for create, execute_action, or record_decision'),
+});
+
+/** Frozen schema used only by the legacy-v1 discovery profile. */
+export const legacyPlatformArchAutoLoopSchema = z.object({
   action: z.enum(['list', 'create', 'get', 'execute_action', 'record_decision']),
   projectId: z.string().describe('Project ID'),
   runId: z.string().optional().describe('Arch Auto Loop run ID for run-scoped actions'),
@@ -43,6 +51,16 @@ export async function platformArchAutoLoop(
           ctx,
           'GET',
           `${basePath}/${requireId(args.runId, 'runId')}`,
+          undefined,
+          dependencies,
+        );
+      case 'list_proposals':
+        // Repair proposals carry the gate results that explain why a candidate
+        // was blocked or rejected before apply; the run view does not.
+        return studioRequest(
+          ctx,
+          'GET',
+          `${basePath}/${requireId(args.runId, 'runId')}/proposals`,
           undefined,
           dependencies,
         );

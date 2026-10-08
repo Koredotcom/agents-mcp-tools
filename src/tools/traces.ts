@@ -8,6 +8,13 @@ import { z } from 'zod';
 import type { DebugContext } from './index.js';
 import type { TraceEventType, TraceEventWithId } from '../types.js';
 import type { TraceRetention } from '../store/trace-store.js';
+import {
+  buildHistoricalTracesPath,
+  makeEvidenceMetadata,
+  makeRuntimeEvidenceMetadata,
+  makeRuntimeFailureEvidence,
+  readRuntimeBounded,
+} from './historical-runtime.js';
 
 // =============================================================================
 // debug_traces — unified get + search
@@ -20,6 +27,18 @@ export const tracesSchema = z.object({
   agentName: z.string().optional().describe('Filter by agent name'),
   hasError: z.boolean().optional().describe('Filter for error events only'),
   sessionId: z.string().optional().describe('Filter by or search within a specific session'),
+  projectId: z.string().optional().describe('Project ID required for historical Runtime reads'),
+  source: z
+    .enum(['live', 'historical'])
+    .optional()
+    .default('live')
+    .describe(
+      'Evidence source. live uses local buffers; historical uses persisted Runtime traces.',
+    ),
+  failureCode: z.string().optional().describe('Historical failure/error code filter'),
+  turnId: z.string().optional().describe('Historical turn correlation filter'),
+  requestId: z.string().optional().describe('Historical request correlation filter'),
+  traceId: z.string().optional().describe('Historical trace/event correlation filter'),
   limit: z
     .number()
     .optional()
@@ -34,6 +53,21 @@ export const tracesSchema = z.object({
     .describe(
       'Events to skip from the start of the matched set, newest first (default 0). Negative/fractional values are normalized to a non-negative integer.',
     ),
+});
+
+/** Frozen pre-historical schema published by legacy-v1. */
+export const legacyTracesSchema = z.object({
+  text: z.string().optional().describe('Text to search for in event data'),
+  types: z.array(z.string()).optional().describe('Filter by event types'),
+  agentName: z.string().optional().describe('Filter by agent name'),
+  hasError: z.boolean().optional().describe('Filter for error events only'),
+  sessionId: z.string().optional().describe('Filter by or search within a specific session'),
+  limit: z.number().optional().default(50).describe('Maximum events to return.'),
+  offset: z
+    .number()
+    .optional()
+    .default(0)
+    .describe('Events to skip from the start of the matched set.'),
 });
 
 const MAX_TRACE_LIMIT = 1000;
@@ -57,6 +91,25 @@ export async function traces(args: TracesArgs, ctx: DebugContext): Promise<strin
     const { text, types, agentName, hasError, sessionId } = args;
     const limit = normalizeLimit(args.limit);
     const offset = normalizeOffset(args.offset);
+
+    if ((args.source ?? 'live') === 'historical') {
+      return readHistoricalTraces(
+        {
+          projectId: args.projectId,
+          sessionId,
+          text,
+          types,
+          hasError,
+          failureCode: args.failureCode,
+          turnId: args.turnId,
+          requestId: args.requestId,
+          traceId: args.traceId,
+          limit,
+          offset,
+        },
+        ctx,
+      );
+    }
 
     // Use active session if not specified
     const effectiveSessionId = sessionId || ctx.sessionStore.getActiveSessionId();
@@ -138,6 +191,102 @@ export async function traces(args: TracesArgs, ctx: DebugContext): Promise<strin
       error: `debug_traces failed: ${message}`,
     });
   }
+}
+
+async function readHistoricalTraces(
+  args: {
+    projectId?: string;
+    sessionId?: string;
+    text?: string;
+    types?: string[];
+    hasError?: boolean;
+    failureCode?: string;
+    turnId?: string;
+    requestId?: string;
+    traceId?: string;
+    limit: number;
+    offset: number;
+  },
+  ctx: DebugContext,
+): Promise<string> {
+  if (!args.projectId || !args.sessionId) {
+    return JSON.stringify({
+      success: false,
+      source: 'historical',
+      error: 'projectId and sessionId are required for historical trace reads.',
+      evidence: makeEvidenceMetadata({
+        source: 'runtime.traces',
+        completeness: 'unavailable',
+        errors: [
+          {
+            source: 'mcp-debug',
+            code: 'HISTORICAL_TARGET_REQUIRED',
+            message: 'A projectId and sessionId are required for historical trace reads.',
+          },
+        ],
+      }),
+    });
+  }
+
+  const filters = [
+    args.failureCode
+      ? { columnKey: 'failure_code', operator: 'contains', value: args.failureCode }
+      : undefined,
+    args.turnId ? { columnKey: 'turn_id', operator: 'eq', value: args.turnId } : undefined,
+    args.requestId ? { columnKey: 'request_id', operator: 'eq', value: args.requestId } : undefined,
+    args.traceId ? { columnKey: 'trace_id', operator: 'eq', value: args.traceId } : undefined,
+  ].filter(
+    (filter): filter is { columnKey: string; operator: string; value: string } =>
+      filter !== undefined,
+  );
+
+  const result = await readRuntimeBounded(
+    ctx,
+    buildHistoricalTracesPath(args.projectId, args.sessionId, {
+      limit: args.limit,
+      offset: args.offset,
+      types: args.types?.length ? args.types.join(',') : undefined,
+      hasError: args.hasError,
+      search: args.text,
+      filters: filters.length ? JSON.stringify(filters) : undefined,
+      source: 'durable',
+    }),
+  );
+  if (!result.success) {
+    const evidence = makeRuntimeFailureEvidence(result, 'runtime.traces');
+    return JSON.stringify({
+      ...result,
+      source: 'historical',
+      sessionId: args.sessionId,
+      ...(evidence ? { evidence } : {}),
+    });
+  }
+
+  const traces = Array.isArray(result.body.traces) ? result.body.traces : [];
+  const runtimeMeta = isRecord(result.body._meta) ? result.body._meta : undefined;
+  return JSON.stringify({
+    success: true,
+    source: 'historical',
+    sessionId: args.sessionId,
+    count: traces.length,
+    total: typeof result.body.total === 'number' ? result.body.total : traces.length,
+    offset: typeof result.body.offset === 'number' ? result.body.offset : args.offset,
+    limit: typeof result.body.limit === 'number' ? result.body.limit : args.limit,
+    is_truncated: runtimeMeta?.is_truncated === true,
+    events: traces,
+    evidence: makeRuntimeEvidenceMetadata({
+      body: result.body,
+      fallbackSource: 'runtime.traces',
+      eventCount: traces.length,
+      returnedCount: traces.length,
+      isTruncated: runtimeMeta?.is_truncated === true,
+      sourceChain: ['clickhouse_platform_events'],
+    }),
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 // =============================================================================

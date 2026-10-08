@@ -10,8 +10,17 @@
  *   GET  /api/projects/:projectId/runtime-config — Get project-effective Runtime config
  *   GET  /api/projects/:projectId/llm-config  — Get LLM config (operation-tier mapping)
  *   PUT  /api/projects/:projectId/llm-config  — Update LLM config
+ *   GET  /api/projects/:projectId/model-options    — List model bindings the project may use
+ *   GET  /api/projects/:projectId/model-selections — Read selected bindings + default + revision
+ *   PUT  /api/projects/:projectId/model-selections — Replace selected bindings + default
+ *
+ * `llm-config` maps operations onto tiers; it does NOT bind a model to the
+ * project. Binding is `model-selections`, the server-owned canonical record
+ * (ABLP-1807). Without it a project has no model and cannot answer a turn,
+ * which is why the three actions above exist as thin HTTP wrappers.
  */
 
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { DebugContext } from './index.js';
 import { validatePathParam } from '../utils/validate.js';
@@ -36,6 +45,12 @@ export const legacyPlatformConfigSchema = z.object({
   settings: z.record(z.unknown()).optional().describe('Settings to update'),
 });
 
+/** A model binding is the (tenant model, connection) pair the platform selects on. */
+const modelBindingSchema = z.object({
+  tenantModelId: z.string().min(1),
+  connectionId: z.string().min(1),
+});
+
 export const platformConfigSchema = z.object({
   action: z.enum([
     'get_settings',
@@ -43,9 +58,45 @@ export const platformConfigSchema = z.object({
     'get_runtime_config',
     'get_llm_config',
     'update_llm_config',
+    'get_model_options',
+    'get_model_selection',
+    'set_model_selection',
   ]),
   projectId: z.string().describe('Project ID'),
   settings: z.record(z.unknown()).optional().describe('Settings to update'),
+  selected: z
+    .array(modelBindingSchema)
+    .optional()
+    .describe(
+      'set_model_selection: the complete set of bindings the project may use. Replaces the ' +
+        'existing set, so include every binding to keep. Read candidates from get_model_options.',
+    ),
+  defaultBinding: z
+    // `.nullable()` would publish this object as `type: "string"`: the discovery converter
+    // unwraps Optional/Default but not Nullable. An explicit null-literal union converts
+    // correctly, so the advertised schema matches what the API accepts.
+    .union([modelBindingSchema, z.literal(null)])
+    .optional()
+    .describe(
+      'set_model_selection: the binding the project runs on by default, or null for none. ' +
+        'Sent to the API as `default`. Must also appear in `selected` unless null.',
+    ),
+  expectedRevision: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe(
+      'set_model_selection: the revision this change is based on, for optimistic concurrency. ' +
+        'Omit to read the current revision first (last-writer-wins); supply it to be rejected ' +
+        'with MODEL_SELECTION_REVISION_CONFLICT when someone else has since written.',
+    ),
+  idempotencyKey: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe('set_model_selection: replay guard. Generated when omitted.'),
 });
 
 export const RUNTIME_CONFIG_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
@@ -504,12 +555,29 @@ async function readBoundedConfiguration(ctx: DebugContext, path: string): Promis
   return sanitizeResponseIterative(response.body, RUNTIME_CONFIG_RESPONSE_MAX_BYTES);
 }
 
+/**
+ * Read the project's current selection revision so a caller that did not track one can still
+ * write. Returns null when the revision cannot be established, which the caller must surface
+ * rather than defaulting to zero: a wrong revision is rejected, and ABLP-1807 showed a project
+ * whose revision was merely absent could never be bound at all.
+ */
+async function readCurrentSelectionRevision(
+  ctx: DebugContext,
+  safeProjectId: string,
+): Promise<number | null> {
+  const response = await ctx.httpClient.get(`/api/projects/${safeProjectId}/model-selections`);
+  const revision = (response as { revision?: unknown } | null)?.revision;
+  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0
+    ? revision
+    : null;
+}
+
 // =============================================================================
 // HANDLER
 // =============================================================================
 
 export async function platformConfig(args: PlatformConfigArgs, ctx: DebugContext): Promise<string> {
-  const { action, projectId, settings } = args;
+  const { action, projectId, settings, selected, defaultBinding, idempotencyKey } = args;
   const safeProjectId = validatePathParam(projectId, 'projectId');
 
   try {
@@ -581,6 +649,54 @@ export async function platformConfig(args: PlatformConfigArgs, ctx: DebugContext
           `/api/projects/${safeProjectId}/llm-config`,
           settings,
         );
+        return success(sanitizeResponse(data));
+      }
+
+      // ----- GET MODEL OPTIONS -----
+      case 'get_model_options': {
+        const data = await ctx.httpClient.get(`/api/projects/${safeProjectId}/model-options`);
+        return success(sanitizeResponse(data));
+      }
+
+      // ----- GET MODEL SELECTION -----
+      case 'get_model_selection': {
+        const data = await ctx.httpClient.get(`/api/projects/${safeProjectId}/model-selections`);
+        return success(sanitizeResponse(data));
+      }
+
+      // ----- SET MODEL SELECTION -----
+      case 'set_model_selection': {
+        if (!selected) {
+          return error(
+            'selected is required for the "set_model_selection" action.',
+            'Read candidates from platform_config get_model_options, then pass every binding ' +
+              'the project should keep — this call replaces the whole set.',
+          );
+        }
+        if (defaultBinding === undefined) {
+          return error(
+            'defaultBinding is required for the "set_model_selection" action.',
+            'Pass the binding the project should run on, or null for no default.',
+          );
+        }
+        // The API demands the revision this change is based on. Guessing it is the documented
+        // way to earn a permanent MODEL_SELECTION_REVISION_CONFLICT (ABLP-1807), so read the
+        // current value when the caller did not supply one rather than assuming zero.
+        const resolvedRevision =
+          args.expectedRevision ?? (await readCurrentSelectionRevision(ctx, safeProjectId));
+        if (resolvedRevision === null) {
+          return error(
+            'Could not read the current model selection revision.',
+            'Call platform_config get_model_selection to inspect the project, then retry with ' +
+              'an explicit expectedRevision.',
+          );
+        }
+        const data = await ctx.httpClient.put(`/api/projects/${safeProjectId}/model-selections`, {
+          selected,
+          default: defaultBinding,
+          expectedRevision: resolvedRevision,
+          idempotencyKey: idempotencyKey ?? `mcp-${randomUUID()}`,
+        });
         return success(sanitizeResponse(data));
       }
 

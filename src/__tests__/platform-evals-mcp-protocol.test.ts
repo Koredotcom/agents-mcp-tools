@@ -21,8 +21,8 @@ describe('eval execution targets over MCP protocol', () => {
     const currentSets = currentTools.tools.find((tool) => tool.name === 'platform_eval_sets');
     const legacySets = legacyTools.tools.find((tool) => tool.name === 'platform_eval_sets');
 
-    expect(currentTools.tools).toHaveLength(45);
-    expect(legacyTools.tools).toHaveLength(45);
+    expect(currentTools.tools).toHaveLength(60);
+    expect(legacyTools.tools).toHaveLength(46);
     expect(currentTools._meta).toMatchObject({
       archContract: {
         profile: 'current-v2',
@@ -54,15 +54,18 @@ describe('eval execution targets over MCP protocol', () => {
       { type: 'working_copy' },
       { action: 'create', projectId: 'project-1', evalTarget: { type: 'working_copy' } },
     ],
-  ])('rejects target arguments for %s at the legacy-v1 protocol boundary', async (name, _target, arguments_) => {
-    const client = await connectedClient(new MCPDebugServer({ discoveryProfile: 'legacy-v1' }));
-    const result = await client.callTool({
-      name,
-      arguments: arguments_,
-    });
+  ])(
+    'rejects target arguments for %s at the legacy-v1 protocol boundary',
+    async (name, _target, arguments_) => {
+      const client = await connectedClient(new MCPDebugServer({ discoveryProfile: 'legacy-v1' }));
+      const result = await client.callTool({
+        name,
+        arguments: arguments_,
+      });
 
-    expect(result.isError).toBe(true);
-  });
+      expect(result.isError).toBe(true);
+    },
+  );
 
   it('keeps legacy guidance aligned with its legacy tool schemas', async () => {
     const client = await connectedClient(new MCPDebugServer({ discoveryProfile: 'legacy-v1' }));
@@ -96,7 +99,6 @@ describe('eval execution targets over MCP protocol', () => {
       expect(runsSchema).toContain(targetType);
     }
   });
-
 });
 
 async function connectedClient(server = new MCPDebugServer()): Promise<Client> {

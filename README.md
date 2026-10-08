@@ -4,6 +4,83 @@
 
 It works with any MCP-compatible client (Claude Code, Cursor, VS Code, Codex CLI, and others). The server is exposed to clients under the name **`arch-agent-platform`**, and its tools are prefixed `platform_*` and `debug_*`.
 
+## `1.7.0` release
+
+`@koreai/arch-mcp-tools@1.7.0` is the Artemis 1.7.0 line release. It supersedes the unpublished
+`1.6.1` candidate, so everything below lands on top of `1.6.0`. It is a SemVer minor: every change
+to an existing tool is additive, and no tool, action, or required input was removed.
+
+**Complete project authoring.** The default `current-v2` profile grows from 45 to 60 tools so a
+coding agent can finish a whole project through typed MCP operations instead of whole-project
+import. New tools: `platform_knowledge_bases`, `platform_ingestion_pipelines`,
+`platform_prompt_library`, `platform_feedback_templates`, `platform_external_agents`,
+`platform_behavior_profiles`, `platform_guardrails`, `platform_alerts`, `platform_omnichannel`,
+`platform_memory`, `platform_inbox`, `platform_insights_generator`, `platform_pipelines`,
+`platform_analytics`, and `debug_resume_session`. Resource edits use direct, allow-listed Studio
+routes with project-scoped authorization; destructive or costly actions (delete, rebuild,
+reindex, guardrail activation, synthetic Insights save) require explicit confirmation. The catalog
+now describes 326 schema-derived operations across 27 features.
+
+`platform_arch_auto_loop` adds read-only `list_proposals` (run-scoped) so operators can read each
+repair proposal with the gate results that blocked or rejected it before apply.
+
+**Contract alignment.** In the default `current-v2` profile, `debug_list_agents` pages its
+results: it accepts `projectId`, `limit` (1–100, default 50), and `offset`, and reports `total`,
+`is_truncated`, and `next_offset`. **Callers that expected every agent in one call should follow
+`next_offset`.** Against an older Runtime without pagination the full list is still returned.
+`debug_load_agent` now forwards the Runtime load options it previously dropped — `deploymentId`,
+`environment`, `versionId`, `initialMessage`, `callerData`, and `interactionContext` — and
+`platform_versions` keeps pagination and typed promotion responses. Failed HTTP calls expose one
+sanitized structured error (status, safe code, fields/details, correlation IDs) instead of a bare
+message. The `legacy-v1` profile keeps its frozen schemas for all of these tools.
+
+`platform_agents` adds `create` and a guarded `edit_dsl` that requires the current source hash, plus
+Studio-backed `set_prompt_ref`/`get_prompt_ref` for library prompts; `save_dsl` remains available.
+`platform_workflows` adds version activation, execution inspection, step approval, human-task, and
+trigger lifecycle actions. `platform_config` adds project model selection
+(`get_model_options`, `get_model_selection`, `set_model_selection`) with revision and idempotency
+guards. For the end-to-end order, read `debug_docs` topic `mcp/project-build-playbook`.
+
+**Historical debugging.** `debug_traces`, `debug_get_current_state`, `debug_get_span_tree`,
+`debug_get_errors`, `debug_explain_decision`, `debug_get_flow_graph`, and `debug_analyze_session`
+accept `projectId` and `source` so they can read durable, persisted sessions instead of only the
+live buffer; `debug_session_history` adds cursor paging and `turnId`/`requestId`/`traceId`/
+`failureCode` filters. `platform_arch_sop` adds `list_sessions`, `get_journal`, `get_transcript`,
+`get_audit_timeline`, and `review_clarification` for historical Arch session evidence. Voice trace
+types now include `voice_dead_air`, `voice_filler_playback`, and `voice_playback_watchdog`.
+
+**Session identity outlives its transport.** A session ID returned by `debug_load_agent` used to
+stop working while Runtime was still serving the session, because releasing the bounded WebSocket
+also destroyed the session identity; the debugger then answered `Session not found` for a live
+session and the only recovery restarted the conversation from the entry agent.
+
+Identity now outlives its transport, and the store carries its own bounds. A released transport is
+reported as recoverable, with the close code Runtime sent, so a harness can tell "the socket went
+away" from "this session never existed" without matching prose. `debug_resume_session` reattaches a
+known session on a fresh connection and reports `sessionIdChanged` when Runtime rebuilds it under a
+new ID, rather than hiding the change. A session this debugger only OBSERVES through
+`debug_session` is refused, because reattaching it would take the conversation away from the client
+that owns it.
+
+Each `debug_send_message` now resolves against its own reply where the platform echoes the caller's
+request id, and falls back to the previous behaviour against an older Runtime.
+
+`debug_send_message` also treats a model-provider error that Runtime handled with a fallback reply
+(`agent_error_handled` with `errorType: "llm_error"`) as a failed turn, returning `success: false`
+with the diagnostic code and message in `turnFailures[]`; other handled errors are unchanged.
+
+**Compatibility.** The `legacy-v1` discovery profile keeps all 45 historical tool names and actions,
+adds `debug_resume_session`, and changes existing schemas only additively (new optional inputs, new
+actions, nullable widening). Clients pinned to exact schema hashes should re-snapshot. Several new
+families call Studio routes that ship with the Artemis 1.7.0 platform; against an older deployment
+those actions return the platform's not-found or permission error rather than succeeding.
+
+For reproducible installation:
+
+```bash
+npx -y @koreai/arch-mcp-tools@1.7.0
+```
+
 ## `1.6.0` release
 
 `@koreai/arch-mcp-tools@1.6.0` is the Artemis 1.6.0 line release. It supersedes the unpublished
@@ -125,7 +202,7 @@ update within the `1.x` compatibility line.
 
 The release adds:
 
-- code-derived coverage for all 45 public tools and 179 schema-declared operations across 13 feature
+- code-derived coverage for all 45 public tools and 199 schema-declared operations across 13 feature
   groups;
 - operation-scoped confidence, safety, prerequisites, limitations, dependencies, and verification
   guidance;
@@ -162,7 +239,7 @@ args:     -y  @koreai/arch-mcp-tools
 ```
 
 Add it under a server named `arch-agent-platform` using your client's config below. The unpinned
-form follows the npm `latest` tag; use `@koreai/arch-mcp-tools@1.6.0` for a reproducible install.
+form follows the npm `latest` tag; use `@koreai/arch-mcp-tools@1.7.0` for a reproducible install.
 (No environment is baked in — see [Choosing an environment](#choosing-an-environment).)
 
 ### Claude Code
@@ -298,32 +375,62 @@ specific action. Static dependencies guide ordering; authenticated project-build
 the authority for live project readiness. Features without public Arch MCP operations are not
 presented as executable support.
 
+For a full project, read `debug_docs` topic `mcp/project-build-playbook` (offline fallback) or
+the connected Studio topic `guides/arch-mcp-project-build`. They order project, credentials,
+integrations, data/tools/workflows, prompts/templates/external agents, guarded agent edits,
+policy/channels/alerts, version publishing, deployment, evaluation, and live verification.
+The sequence applies to any MCP client; MCP resources and prompts add structured detail when
+the client exposes them.
+
 ## Tools
 
 ### Arch Build
 
 Create and change platform projects, workflows, agents, tools, auth profiles, integrations, MCP servers, configuration, versions, deployments, and imports.
 
-| Tool                                  | Description                                                                      |
-| ------------------------------------- | -------------------------------------------------------------------------------- |
-| `platform_projects`                   | Manage projects (list, get, create, update, delete)                              |
-| `platform_workflows`                  | Create, update, publish, execute, and expose workflows as tools                  |
-| `platform_auth_profiles`              | Manage profile metadata and start secure OAuth flows                             |
-| `platform_integrations`               | Create, update, test, and remove connector connections                           |
-| `platform_mcp_servers`                | Provision MCP servers; discover, import, and test tools                          |
-| `platform_agents`                     | Manage agents (list, get, save_dsl)                                              |
-| `platform_versions`                   | Manage immutable versions (list, get, publish, qualifications, audit, diff)      |
-| `platform_deployments`                | Manage typed deployments (list, get, create, promote, rollback, restore, retire) |
-| `platform_sdk_channels`               | Create SDK keys and web/mobile/API channels                                      |
-| `platform_tools`                      | Manage tools (list, get, create, update, delete, test)                           |
-| `platform_import_export`              | Import and export projects                                                       |
-| `platform_config`                     | Manage project, project-effective Runtime, and LLM configuration                 |
-| `platform_workspaces`                 | List, switch, and inspect active workspaces                                      |
-| `platform_arch_sop`                   | Drive Studio Arch SOP-build sessions                                             |
-| `platform_arch_auto_loop`             | Drive project-scoped Arch Auto Loop repair workflows                             |
-| `platform_project_builder`            | Discover provider contracts, inspect live dependencies/readiness, and plan       |
-| `platform_project_builder_operations` | Continue durable operations and execute attempt-bound governed actions           |
-| `agent_tables`                        | Manage Agent Tables definitions and project-scoped rows                          |
+| Tool                                  | Description                                                                                                                                                                                       |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `platform_projects`                   | Manage projects (list, get, create, update, delete)                                                                                                                                               |
+| `platform_workflows`                  | Create, update, publish, execute, and expose workflows as tools                                                                                                                                   |
+| `platform_auth_profiles`              | Manage profile metadata and start secure OAuth flows                                                                                                                                              |
+| `platform_integrations`               | Create, update, test, and remove connector connections                                                                                                                                            |
+| `platform_mcp_servers`                | Provision MCP servers; discover, import, and test tools                                                                                                                                           |
+| `platform_agents`                     | List, get and create agents directly; guarded `edit_dsl` uses a source hash; Studio-backed `set_prompt_ref`/`get_prompt_ref` pin and verify library prompts. Legacy `save_dsl` remains available. |
+| `platform_feedback_templates`         | List, get, create, update, inspect references and delete project feedback templates                                                                                                               |
+| `platform_prompt_library`             | Author project prompts and versions, test, promote, inspect references and manage lifecycle                                                                                                       |
+| `platform_external_agents`            | Register external agents, maintain endpoint/auth-profile metadata, and test connectivity                                                                                                          |
+| `platform_alerts`                     | Discover metrics; create, update, test, and inspect project alert rules and evaluation history                                                                                                    |
+| `platform_omnichannel`                | Manage project channel policy and signed mobile webhook integrations, health, tests, and rotation                                                                                                 |
+| `platform_knowledge_bases`            | Manage KBs, inline text and linked index sources; inspect document/KB health and rebuild. Web source creation does not start crawling.                                                            |
+| `platform_memory`                     | Read project persistent-memory declarations from agent DSL                                                                                                                                        |
+| `platform_inbox`                      | Inspect and operate authorized project human tasks                                                                                                                                                |
+| `platform_behavior_profiles`          | Author and inspect project Behaviour Profiles and their agent usage                                                                                                                               |
+| `platform_guardrails`                 | Manage project policies and selected workspace providers; rules need names and executable checks, and enforcement needs a runtime trace.                                                          |
+| `platform_insights_generator`         | Preview and explicitly save synthetic Insights data on entitled projects                                                                                                                          |
+| `platform_pipelines`                  | Author and operate durable project pipelines, runs, and custom output rows                                                                                                                        |
+| `platform_ingestion_pipelines`        | Draft, validate, publish, and reindex SearchAI ingestion flows for a project Knowledge Base                                                                                                       |
+| `platform_versions`                   | Manage immutable versions (list, get, publish, qualifications, audit, diff)                                                                                                                       |
+| `platform_deployments`                | Manage typed deployments (list, get, create, promote, rollback, restore, retire)                                                                                                                  |
+| `platform_sdk_channels`               | Create SDK keys and web/mobile/API channels                                                                                                                                                       |
+| `platform_tools`                      | Manage tools (list, get, create, update, delete, test)                                                                                                                                            |
+| `platform_import_export`              | Import and export projects                                                                                                                                                                        |
+| `platform_config`                     | Manage project, project-effective Runtime, and LLM configuration                                                                                                                                  |
+| `platform_workspaces`                 | List, switch, and inspect active workspaces                                                                                                                                                       |
+| `platform_arch_sop`                   | Drive Studio Arch SOP-build sessions                                                                                                                                                              |
+| `platform_arch_auto_loop`             | Drive project-scoped Arch Auto Loop repair workflows                                                                                                                                              |
+| `platform_project_builder`            | Discover provider contracts, inspect live dependencies/readiness, and plan                                                                                                                        |
+| `platform_project_builder_operations` | Continue durable operations and execute attempt-bound governed actions                                                                                                                            |
+| `agent_tables`                        | Manage Agent Tables definitions and project-scoped rows                                                                                                                                           |
+
+For feedback, create a template in the same project, then put `FEEDBACK_TEMPLATE: <exact name>` inside the agent's `RICH_CONTENT: FEEDBACK` block. A template alone does not display a survey. Read template `references` before renaming or deleting; the server's guard covers authored working copies, not all published versions. Create an agent with `platform_agents:create`, read its `sourceHash`, then use `platform_agents:edit_dsl` with `expectedSourceHash` (`null` for a new draft). This goes through Studio's per-agent edit gate and returns 409 on a stale hash. Existing `save_dsl` writes through Runtime without that per-agent ACL or hash guard and is retained for compatibility. Project import is for a whole project package, not agent creation or edits.
+
+For a library-backed system prompt, use `platform_prompt_library:create` and a draft version, optionally `test` with a configured tenant model, then `promote_version`. Create the agent directly with parseable DSL, call `platform_agents:set_prompt_ref` with the prompt/version IDs, and verify the server-resolved pin with `platform_agents:get_prompt_ref`. A draft or active version can be pinned; an archived version cannot. The prompt takes effect in a newly built agent version, not in an existing deployment. Read `references` before archive/delete; promotion and archival can conflict with draft-agent or runtime-filler references. Prompt tests can incur model cost and do not prove deployed behavior. The older Runtime-backed `platform_agents:get` does not expose the pin. On an ambiguous write error, read prompt/version or agent state before retrying. Project import is for whole packages, not these resource edits.
+
+For external agent handoff, create the registry entry directly with `platform_external_agents`; use an AuthProfile ID when authentication is needed. Creation starts asynchronous discovery, so read the entry and test connectivity before wiring and exercising a live agent transfer. For alerts, discover catalog metrics first, then create a typed email or webhook rule; `test` evaluates without sending a notification. For omnichannel, read settings before patching, configure signed mobile webhook entries with an AuthProfile reference and version guard, then check health and run a separate live client test. SDK keys, deployments, provider channels, and live session joins are distinct steps. These edits do not use project import.
+
+From a source checkout, build this package and run the opt-in local real-service smoke with `pnpm test:e2e:feedback-templates`, `ARCH_FEEDBACK_E2E_STUDIO_URL`, `ARCH_FEEDBACK_E2E_RUNTIME_URL`, and a Studio user `ARCH_FEEDBACK_E2E_ACCESS_TOKEN`. It accepts local loopback URLs only, creates its own project and verifies that the project becomes unreadable after the platform archives it for the deletion grace period. It covers the single-actor template/agent journey; cross-actor authorization and published rendering require the separate test-spec scenarios.
+
+For the full project-surface smoke, start local Studio, Runtime, and SearchAI, then run `pnpm test:e2e:complete-surfaces` from this package with `ARCH_MCP_INSTALLED_BIN` set to the packed-and-installed package binary and `ARCH_MCP_LOGIN_FILE` set to a local dev-login JSON response containing `accessToken`. The runner creates and archives two run-owned projects, uses installed stdio MCP, checks that KB and source IDs from one project are rejected for the other, asserts independent readback for KB/profile/prompt/template, exercises a linked KB source and alert rule, and checks that a deployment manifest contains the exact published agent version. Insights dry run/save runs only if the tenant is entitled; a 403 is reported as an unverified gate. Review its JSONL output rather than treating the process exit code alone as full feature coverage.
 
 #### Scalable project-builder protocol
 
@@ -380,21 +487,22 @@ Validate packages, inspect compiler-visible models, and drive repair loops.
 
 Connect to live sessions, trace failures, and inspect execution state.
 
-| Tool                         | Description                                        |
-| ---------------------------- | -------------------------------------------------- |
-| `platform_connect`           | Connect and authenticate to the platform           |
-| `debug_list_agents`          | List available agents by domain                    |
-| `debug_load_agent`           | Load an agent and create a debug session           |
-| `debug_send_message`         | Send a message to an agent                         |
-| `debug_get_current_state`    | Inspect agent context, gather progress, flow state |
-| `debug_traces`               | Search trace events (type, text, agent, error)     |
-| `debug_session_history`      | Page durable Runtime sessions and persisted traces |
-| `debug_get_span_tree`        | View hierarchical execution flow                   |
-| `debug_explain_decision`     | Explain agent decisions with context               |
-| `debug_get_flow_graph`       | View state machine graph (JSON or Mermaid)         |
-| `debug_get_errors`           | Get errors, warnings, and escalations              |
-| `debug_list_active_sessions` | List observable sessions                           |
-| `debug_session`              | Subscribe/unsubscribe to session traces            |
+| Tool                         | Description                                          |
+| ---------------------------- | ---------------------------------------------------- |
+| `platform_connect`           | Connect and authenticate to the platform             |
+| `debug_list_agents`          | List available agents by domain                      |
+| `debug_load_agent`           | Load an agent and create a debug session             |
+| `debug_send_message`         | Send a message to an agent                           |
+| `debug_get_current_state`    | Inspect agent context, gather progress, flow state   |
+| `debug_traces`               | Search trace events (type, text, agent, error)       |
+| `debug_session_history`      | Page durable Runtime sessions and persisted traces   |
+| `debug_resume_session`       | Reattach a known debug session on a fresh connection |
+| `debug_get_span_tree`        | View hierarchical execution flow                     |
+| `debug_explain_decision`     | Explain agent decisions with context                 |
+| `debug_get_flow_graph`       | View state machine graph (JSON or Mermaid)           |
+| `debug_get_errors`           | Get errors, warnings, and escalations                |
+| `debug_list_active_sessions` | List observable sessions                             |
+| `debug_session`              | Subscribe/unsubscribe to session traces              |
 
 #### Loaded session identity
 
@@ -440,15 +548,26 @@ Runtime controls retention, authorization, ordering, and the returned `_meta.sou
 page, hydrates live stores, or falls back from historical data to the MCP live buffer. Errors are
 returned as bounded MCP errors; do not place credentials or secrets in filter values.
 
+The same explicit `source: "historical"` mode is available on `debug_analyze_session`,
+`debug_traces`, `debug_get_current_state`, `debug_get_span_tree`, `debug_get_errors`,
+`debug_explain_decision`, and `debug_get_flow_graph`. Historical trace search accepts
+`failureCode`, `turnId`, `requestId`, and `traceId`; these are durable Runtime correlations, not
+best-effort searches of the local live buffer. Use `stable: true` on history listing when a
+repeatable snapshot is required, and return the Runtime-provided `nextCursor` unchanged on the
+next request. `debug_list_active_sessions` and `debug_session` remain live-only subscription
+surfaces. Historical results identify their source and completeness so degraded ClickHouse reads,
+redaction, expiration, and retention boundaries are visible to the caller.
+
 ### Arch Analyze
 
 Explain documentation, diagnostics, and system health signals.
 
-| Tool                    | Description                                |
-| ----------------------- | ------------------------------------------ |
-| `debug_docs`            | Get or search ABL documentation            |
-| `debug_diagnose`        | Diagnose agent config and execution issues |
-| `debug_analyze_session` | Automated session diagnostics              |
+| Tool                    | Description                                                     |
+| ----------------------- | --------------------------------------------------------------- |
+| `debug_docs`            | Get or search ABL documentation                                 |
+| `debug_diagnose`        | Diagnose agent config and execution issues                      |
+| `debug_analyze_session` | Automated session diagnostics                                   |
+| `platform_analytics`    | Read project analytics, Insights, and built-in pipeline reports |
 
 ## Authentication
 

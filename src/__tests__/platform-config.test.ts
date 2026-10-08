@@ -5,6 +5,7 @@ import { HttpResponseDecodeError } from '../client/http-client.js';
 import { ResponseSizeLimitError } from '../utils/bounded-response.js';
 import { FetchError } from '../utils/fetch.js';
 import {
+  legacyPlatformConfigSchema,
   platformConfig,
   platformConfigSchema,
   RUNTIME_CONFIG_AI_OUTPUT_MAX_BYTES,
@@ -17,6 +18,11 @@ const originalFetch = globalThis.fetch;
 const MAX_WIDE_SERIALIZER_RSS_GROWTH_KIB = 80 * 1024;
 const MAX_DEEP_SERIALIZER_RSS_GROWTH_KIB = 112 * 1024;
 const CHILD_PROCESS_OUTPUT_MAX_BYTES = 1024 * 1024;
+// These two cases assert RSS growth, not speed: each spawns a child Node process that builds a
+// 116,500-to-150,000-deep object under tsx before measuring. That legitimately takes seconds and
+// scales with the host's CPU budget, so the default 5s test timeout gates the wrong dimension and
+// fails on a constrained CI worker while the memory bound it exists to prove still holds.
+const RSS_MEASUREMENT_TIMEOUT_MS = 120_000;
 const AI_SAFE_METADATA = {
   kind: 'runtime_config_ai_safe',
   version: 1,
@@ -726,8 +732,10 @@ describe('platform_config get_runtime_config', () => {
     expect(elapsedMs).toBeLessThan(5_000);
   });
 
-  it('bounds wide-response serializer RSS in an isolated process', () => {
-    const script = `
+  it(
+    'bounds wide-response serializer RSS in an isolated process',
+    () => {
+      const script = `
       const { platformConfig } = await import('./src/tools/platform-config.ts');
       const body = new Array(1_000_000).fill(0);
       const before = process.resourceUsage().maxRSS;
@@ -745,21 +753,23 @@ describe('platform_config get_runtime_config', () => {
         rssGrowthKiB: Math.max(0, process.resourceUsage().maxRSS - before),
       }));
     `;
-    const child = spawnSync(
-      process.execPath,
-      ['--import', 'tsx', '--input-type=module', '--eval', script],
-      { cwd: process.cwd(), encoding: 'utf8', maxBuffer: CHILD_PROCESS_OUTPUT_MAX_BYTES },
-    );
+      const child = spawnSync(
+        process.execPath,
+        ['--import', 'tsx', '--input-type=module', '--eval', script],
+        { cwd: process.cwd(), encoding: 'utf8', maxBuffer: CHILD_PROCESS_OUTPUT_MAX_BYTES },
+      );
 
-    expect(child.status, child.stderr).toBe(0);
-    const measurement = JSON.parse(child.stdout) as {
-      outputLength: number;
-      rssGrowthKiB: number;
-    };
-    expect(measurement.outputLength).toBe(2_000_025);
-    // Node reports maxRSS in KiB. The prior per-token rope added more than 100 MiB on this case.
-    expect(measurement.rssGrowthKiB).toBeLessThan(MAX_WIDE_SERIALIZER_RSS_GROWTH_KIB);
-  });
+      expect(child.status, child.stderr).toBe(0);
+      const measurement = JSON.parse(child.stdout) as {
+        outputLength: number;
+        rssGrowthKiB: number;
+      };
+      expect(measurement.outputLength).toBe(2_000_025);
+      // Node reports maxRSS in KiB. The prior per-token rope added more than 100 MiB on this case.
+      expect(measurement.rssGrowthKiB).toBeLessThan(MAX_WIDE_SERIALIZER_RSS_GROWTH_KIB);
+    },
+    RSS_MEASUREMENT_TIMEOUT_MS,
+  );
 
   it('sanitizes a substantially deep response iteratively within the transport byte budget', async () => {
     let payload: Record<string, unknown> = {
@@ -876,6 +886,7 @@ describe('platform_config get_runtime_config', () => {
       // case and could exceed this gate for a near-ceiling child-first multi-key response.
       expect(measurement.rssGrowthKiB).toBeLessThan(MAX_DEEP_SERIALIZER_RSS_GROWTH_KIB);
     },
+    RSS_MEASUREMENT_TIMEOUT_MS,
   );
 
   it('handles an unexpected in-memory response cycle without recursive failure', async () => {
@@ -975,5 +986,170 @@ describe('platform_config get_runtime_config', () => {
     );
 
     expect(result).toEqual({ success: false, error: 'Unknown action: not_registered' });
+  });
+});
+
+describe('platform_config project model selection', () => {
+  it('advertises the three model-selection actions', () => {
+    for (const action of ['get_model_options', 'get_model_selection', 'set_model_selection']) {
+      expect(
+        platformConfigSchema.safeParse({ action, projectId: 'project-1' }).success,
+        action,
+      ).toBe(true);
+    }
+  });
+
+  it('keeps the frozen legacy discovery contract free of the new actions', () => {
+    expect(
+      legacyPlatformConfigSchema.safeParse({
+        action: 'set_model_selection',
+        projectId: 'project-1',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('reads the current revision before writing so the caller never guesses it', async () => {
+    const ctx = createContext();
+    const getSpy = vi
+      .spyOn(ctx.httpClient, 'get')
+      .mockResolvedValue({ success: true, selected: [], revision: 7, default: null } as never);
+    const putSpy = vi
+      .spyOn(ctx.httpClient, 'put')
+      .mockResolvedValue({ success: true, selected: [], revision: 8, default: null } as never);
+
+    await platformConfig(
+      {
+        action: 'set_model_selection',
+        projectId: 'project-1',
+        selected: [{ tenantModelId: 'tm-1', connectionId: 'conn-1' }],
+        defaultBinding: { tenantModelId: 'tm-1', connectionId: 'conn-1' },
+      },
+      ctx,
+    );
+
+    expect(getSpy).toHaveBeenCalledWith('/api/projects/project-1/model-selections');
+    const [path, body] = putSpy.mock.calls[0] as [string, Record<string, unknown>];
+    expect(path).toBe('/api/projects/project-1/model-selections');
+    // The revision must come from the server read, not a zero assumption: an assumed zero is
+    // exactly the permanent MODEL_SELECTION_REVISION_CONFLICT ABLP-1807 documents.
+    expect(body.expectedRevision).toBe(7);
+    // `defaultBinding` is the friendlier MCP name; the API field is `default`.
+    expect(body.default).toEqual({ tenantModelId: 'tm-1', connectionId: 'conn-1' });
+    expect(body).not.toHaveProperty('defaultBinding');
+    expect(typeof body.idempotencyKey).toBe('string');
+    expect((body.idempotencyKey as string).length).toBeGreaterThan(0);
+  });
+
+  it('honours an explicitly supplied revision without a preliminary read', async () => {
+    const ctx = createContext();
+    const getSpy = vi.spyOn(ctx.httpClient, 'get');
+    const putSpy = vi
+      .spyOn(ctx.httpClient, 'put')
+      .mockResolvedValue({ success: true, selected: [], revision: 4, default: null } as never);
+
+    await platformConfig(
+      {
+        action: 'set_model_selection',
+        projectId: 'project-1',
+        selected: [],
+        defaultBinding: null,
+        expectedRevision: 3,
+        idempotencyKey: 'caller-key',
+      },
+      ctx,
+    );
+
+    expect(getSpy).not.toHaveBeenCalled();
+    const [, body] = putSpy.mock.calls[0] as [string, Record<string, unknown>];
+    expect(body.expectedRevision).toBe(3);
+    expect(body.idempotencyKey).toBe('caller-key');
+    expect(body.default).toBeNull();
+  });
+
+  it('accepts an explicit zero revision rather than treating it as absent', async () => {
+    const ctx = createContext();
+    const getSpy = vi.spyOn(ctx.httpClient, 'get');
+    const putSpy = vi
+      .spyOn(ctx.httpClient, 'put')
+      .mockResolvedValue({ success: true, selected: [], revision: 1, default: null } as never);
+
+    await platformConfig(
+      {
+        action: 'set_model_selection',
+        projectId: 'project-1',
+        selected: [],
+        defaultBinding: null,
+        expectedRevision: 0,
+      },
+      ctx,
+    );
+
+    expect(getSpy).not.toHaveBeenCalled();
+    const [, body] = putSpy.mock.calls[0] as [string, Record<string, unknown>];
+    expect(body.expectedRevision).toBe(0);
+  });
+
+  it('refuses to write when the current revision cannot be established', async () => {
+    const ctx = createContext();
+    vi.spyOn(ctx.httpClient, 'get').mockResolvedValue({ success: true } as never);
+    const putSpy = vi.spyOn(ctx.httpClient, 'put');
+
+    const result = JSON.parse(
+      await platformConfig(
+        {
+          action: 'set_model_selection',
+          projectId: 'project-1',
+          selected: [],
+          defaultBinding: null,
+        },
+        ctx,
+      ),
+    );
+
+    expect(result.success).toBe(false);
+    expect(putSpy).not.toHaveBeenCalled();
+  });
+
+  it('requires selected and defaultBinding before issuing any request', async () => {
+    const ctx = createContext();
+    const putSpy = vi.spyOn(ctx.httpClient, 'put');
+
+    const missingSelected = JSON.parse(
+      await platformConfig({ action: 'set_model_selection', projectId: 'project-1' }, ctx),
+    );
+    expect(missingSelected.success).toBe(false);
+
+    const missingDefault = JSON.parse(
+      await platformConfig(
+        { action: 'set_model_selection', projectId: 'project-1', selected: [] },
+        ctx,
+      ),
+    );
+    expect(missingDefault.success).toBe(false);
+    expect(putSpy).not.toHaveBeenCalled();
+  });
+
+  it('reads options and the current selection from their own endpoints', async () => {
+    const ctx = createContext();
+    const getSpy = vi
+      .spyOn(ctx.httpClient, 'get')
+      .mockResolvedValue({ success: true, options: [] } as never);
+
+    await platformConfig({ action: 'get_model_options', projectId: 'project-1' }, ctx);
+    expect(getSpy).toHaveBeenLastCalledWith('/api/projects/project-1/model-options');
+
+    await platformConfig({ action: 'get_model_selection', projectId: 'project-1' }, ctx);
+    expect(getSpy).toHaveBeenLastCalledWith('/api/projects/project-1/model-selections');
+  });
+
+  it('rejects a traversal projectId before any request', async () => {
+    const ctx = createContext();
+    const getSpy = vi.spyOn(ctx.httpClient, 'get');
+    // The shared path validator throws ahead of the handler's try, so the new actions inherit a
+    // hard rejection rather than a soft error envelope. Assert the reality, not a nicer shape.
+    await expect(
+      platformConfig({ action: 'get_model_selection', projectId: '../../admin' }, ctx),
+    ).rejects.toThrow(/must not contain path separators/);
+    expect(getSpy).not.toHaveBeenCalled();
   });
 });

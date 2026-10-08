@@ -7,8 +7,35 @@
 
 import { z } from 'zod';
 import type { DebugContext } from './index.js';
+import type { TraceEventWithId } from '../types.js';
+import {
+  buildHistoricalSessionDetailPath,
+  buildHistoricalTracesPath,
+  makeEvidenceMetadata,
+  makeRuntimeEvidenceMetadata,
+  makeRuntimeFailureEvidence,
+  readRuntimeBounded,
+} from './historical-runtime.js';
 
 export const getFlowGraphSchema = z.object({
+  sessionId: z.string().optional().describe('Session ID (uses active session if not specified)'),
+  projectId: z.string().optional().describe('Project ID required for historical Runtime reads'),
+  source: z
+    .enum(['live', 'historical'])
+    .optional()
+    .default('live')
+    .describe(
+      'Evidence source. live uses local state; historical reads persisted session context.',
+    ),
+  format: z.enum(['json', 'mermaid']).optional().default('json').describe('Output format'),
+  includeAppGraph: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe('Include full app/domain graph with all agents'),
+});
+
+export const legacyGetFlowGraphSchema = z.object({
   sessionId: z.string().optional().describe('Session ID (uses active session if not specified)'),
   format: z.enum(['json', 'mermaid']).optional().default('json').describe('Output format'),
   includeAppGraph: z
@@ -18,7 +45,7 @@ export const getFlowGraphSchema = z.object({
     .describe('Include full app/domain graph with all agents'),
 });
 
-export type GetFlowGraphArgs = z.infer<typeof getFlowGraphSchema>;
+export type GetFlowGraphArgs = z.input<typeof getFlowGraphSchema>;
 
 /**
  * Graph node types
@@ -56,6 +83,10 @@ interface AppGraph {
 }
 
 export async function getFlowGraph(args: GetFlowGraphArgs, ctx: DebugContext): Promise<string> {
+  if ((args.source ?? 'live') === 'historical') {
+    return getHistoricalFlowGraph(args, ctx);
+  }
+
   const sessionId = args.sessionId || ctx.sessionStore.getActiveSessionId();
 
   if (!sessionId) {
@@ -150,6 +181,136 @@ export async function getFlowGraph(args: GetFlowGraphArgs, ctx: DebugContext): P
     currentStep: currentState?.currentStep,
     graph,
   });
+}
+
+async function getHistoricalFlowGraph(args: GetFlowGraphArgs, ctx: DebugContext): Promise<string> {
+  if (!args.projectId || !args.sessionId) {
+    return JSON.stringify({
+      success: false,
+      source: 'historical',
+      error: 'projectId and sessionId are required for historical flow reads.',
+      evidence: makeEvidenceMetadata({
+        source: 'runtime.session',
+        completeness: 'unavailable',
+        errors: [
+          {
+            source: 'mcp-debug',
+            code: 'HISTORICAL_TARGET_REQUIRED',
+            message: 'A projectId and sessionId are required for historical flow reads.',
+          },
+        ],
+      }),
+    });
+  }
+
+  const detailResult = await readRuntimeBounded(
+    ctx,
+    buildHistoricalSessionDetailPath(args.projectId, args.sessionId, true),
+  );
+  if (!detailResult.success) {
+    const evidence = makeRuntimeFailureEvidence(detailResult, 'runtime.session');
+    return JSON.stringify({
+      ...detailResult,
+      source: 'historical',
+      ...(evidence ? { evidence } : {}),
+    });
+  }
+  const session = asRecord(detailResult.body.session);
+  const agent = asRecord(session?.agent);
+  const agentName =
+    (typeof session?.agentName === 'string' && session.agentName) ||
+    (typeof agent?.name === 'string' && agent.name) ||
+    'Unknown';
+  const ir = asRecord(agent?.ir);
+  let graph: AgentGraph;
+  let sourceChain: string[];
+  let evidenceBody = detailResult.body;
+  let evidenceSource = 'runtime.session.agent_spec';
+  let evidenceEventCount = 1;
+  let evidenceReturnedCount = 1;
+  let evidenceIsTruncated = false;
+  if (ir) {
+    graph = generateAgentGraph(
+      {
+        name: agentName,
+        type: typeof agent?.type === 'string' ? agent.type : undefined,
+        mode: typeof agent?.mode === 'string' ? agent.mode : undefined,
+      },
+      ir,
+    );
+    sourceChain = ['runtime.session'];
+  } else {
+    const traceResult = await readRuntimeBounded(
+      ctx,
+      buildHistoricalTracesPath(args.projectId, args.sessionId, {
+        limit: 1000,
+        offset: 0,
+        source: 'durable',
+      }),
+    );
+    if (!traceResult.success) {
+      const evidence = makeRuntimeFailureEvidence(traceResult, 'runtime.traces');
+      return JSON.stringify({
+        ...traceResult,
+        source: 'historical',
+        ...(evidence ? { evidence } : {}),
+      });
+    }
+    const events = (Array.isArray(traceResult.body.traces)
+      ? traceResult.body.traces
+      : []) as unknown as TraceEventWithId[];
+    graph = generateGraphFromTraces(args.sessionId, agentName, ctx, events);
+    sourceChain = ['clickhouse_platform_events'];
+    evidenceBody = traceResult.body;
+    evidenceSource = 'runtime.traces';
+    evidenceEventCount = events.length;
+    evidenceReturnedCount = events.length;
+    evidenceIsTruncated = asRecord(traceResult.body._meta)?.is_truncated === true;
+  }
+  const flowState = asRecord(asRecord(session?.state)?.flowState);
+  const currentStep =
+    typeof flowState?.currentStep === 'string' ? flowState.currentStep : undefined;
+  const evidence = makeRuntimeEvidenceMetadata({
+    body: evidenceBody,
+    fallbackSource: evidenceSource,
+    eventCount: evidenceEventCount,
+    returnedCount: evidenceReturnedCount,
+    isTruncated: evidenceIsTruncated,
+    sourceChain,
+    ...(!ir
+      ? {
+          warnings: [
+            {
+              source: 'runtime.session',
+              code: 'AGENT_IR_UNAVAILABLE',
+              message: 'Agent IR was unavailable; the graph was inferred from persisted traces.',
+            },
+          ],
+        }
+      : {}),
+  });
+  const common = {
+    success: true,
+    source: 'historical',
+    sessionId: args.sessionId,
+    agentName,
+    currentStep,
+    evidence,
+  };
+  if (args.format === 'mermaid') {
+    return JSON.stringify({
+      ...common,
+      format: 'mermaid',
+      mermaid: generateMermaidFromGraph(graph, currentStep),
+    });
+  }
+  return JSON.stringify({ ...common, format: 'json', graph });
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
 /**
@@ -494,6 +655,7 @@ function generateGraphFromTraces(
   sessionId: string,
   agentName: string,
   ctx: DebugContext,
+  suppliedEvents?: TraceEventWithId[],
 ): AgentGraph {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
@@ -508,7 +670,7 @@ function generateGraphFromTraces(
   seenNodes.add('__entry__');
 
   // Get trace events and build graph from them
-  const events = ctx.traceStore.getBySession(sessionId, 100);
+  const events = suppliedEvents ?? ctx.traceStore.getBySession(sessionId, 100);
 
   let lastNodeId = '__entry__';
 

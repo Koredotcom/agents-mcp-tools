@@ -93,6 +93,102 @@ describe('platform Arch workflow MCP exposure', () => {
     });
   });
 
+  it('finds ended Arch sessions and retrieves durable evidence', async () => {
+    const fetchRecorder = createFetchRecorder(
+      jsonResponse({ sessions: [], total: 0 }),
+      jsonResponse({ entries: [] }),
+      textResponse('# Arch transcript\n'),
+      jsonResponse({ entries: [] }),
+    );
+    const context = createContext('https://agents-dev.kore.ai');
+
+    await platformArchSop(
+      {
+        action: 'list_sessions',
+        projectId: 'proj_123',
+        userId: 'user_123',
+        from: '2026-09-16T00:00:00.000Z',
+        to: '2026-09-17T00:00:00.000Z',
+        hasErrors: true,
+        minCost: 1.5,
+        limit: 25,
+        offset: 50,
+      },
+      context,
+      fetchRecorder.dependencies,
+    );
+    await platformArchSop(
+      {
+        action: 'get_journal',
+        sessionId: 'arch-session-1',
+        projectId: 'proj_123',
+        phase: 'INTERVIEW',
+        journalType: 'tool_call',
+      },
+      context,
+      fetchRecorder.dependencies,
+    );
+    await platformArchSop(
+      { action: 'get_transcript', sessionId: 'arch-session-1' },
+      context,
+      fetchRecorder.dependencies,
+    );
+    await platformArchSop(
+      { action: 'get_audit_timeline', sessionId: 'arch-session-1', projectId: 'proj_123' },
+      context,
+      fetchRecorder.dependencies,
+    );
+
+    expect(fetchRecorder.calls.map(({ url }) => url)).toEqual([
+      'https://agents-dev.kore.ai/api/arch-ai/audit-logs/sessions?projectId=proj_123&userId=user_123&from=2026-09-16T00%3A00%3A00.000Z&to=2026-09-17T00%3A00%3A00.000Z&hasErrors=true&minCost=1.5&limit=25&offset=50',
+      'https://agents-dev.kore.ai/api/arch-ai/sessions/arch-session-1/journal?projectId=proj_123&phase=INTERVIEW&type=tool_call',
+      'https://agents-dev.kore.ai/api/arch-ai/sessions/arch-session-1/transcript/download',
+      'https://agents-dev.kore.ai/api/arch-ai/audit-logs/sessions/arch-session-1/timeline?projectId=proj_123',
+    ]);
+  });
+
+  it('sends review clarification with exact interaction identity', async () => {
+    const fetchRecorder = createFetchRecorder(textResponse('event: done\ndata: {}\n\n'));
+
+    await platformArchSop(
+      {
+        action: 'review_clarification',
+        sessionId: 'arch-session-1',
+        text: 'Keep the escalation agent and add the regulated-support entry route.',
+        interactionId: 'widget-123',
+        category: 'agents_responsibilities',
+        stage: 'Agents and responsibilities',
+      },
+      createContext('https://agents-dev.kore.ai'),
+      fetchRecorder.dependencies,
+    );
+
+    expect(JSON.parse(String(fetchRecorder.calls[0]?.options.body))).toEqual({
+      sessionId: 'arch-session-1',
+      type: 'review_clarification',
+      text: 'Keep the escalation agent and add the regulated-support entry route.',
+      interactionId: 'widget-123',
+      category: 'agents_responsibilities',
+      stage: 'Agents and responsibilities',
+    });
+  });
+
+  it('rejects incomplete review clarification before calling Studio', async () => {
+    const fetchRecorder = createFetchRecorder(jsonResponse({}));
+
+    const raw = await platformArchSop(
+      { action: 'review_clarification', sessionId: 'arch-session-1', text: 'Clarify this.' },
+      createContext('https://agents-dev.kore.ai'),
+      fetchRecorder.dependencies,
+    );
+
+    expect(JSON.parse(raw)).toEqual({
+      success: false,
+      error: 'interactionId is required for review_clarification.',
+    });
+    expect(fetchRecorder.calls).toHaveLength(0);
+  });
+
   it('uploads SOP files and references their blobs in Arch messages', async () => {
     const fetchRecorder = createFetchRecorder(
       jsonResponse({ data: { blobId: 'blob-sop-1' } }),
@@ -200,6 +296,66 @@ describe('platform Arch workflow MCP exposure', () => {
       sourceEvalSetId: 'eval-set-1',
       config: { maxIterations: 3 },
     });
+  });
+
+  it('lists Auto Loop repair proposals with their gate results for a run', async () => {
+    const fetchRecorder = createFetchRecorder(
+      jsonResponse({
+        proposals: [
+          {
+            id: 'proposal-1',
+            status: 'rejected',
+            gateResults: [
+              { gate: 'model_first_semantic_evidence_contract', status: 'failed' },
+              { gate: 'auto_continuable_repair_block_rejected', status: 'skipped' },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const raw = await platformArchAutoLoop(
+      { action: 'list_proposals', projectId: 'proj_123', runId: 'run_123' },
+      createContext('https://agents-dev.kore.ai'),
+      fetchRecorder.dependencies,
+    );
+
+    expect(fetchRecorder.calls[0]).toMatchObject({
+      url: 'https://agents-dev.kore.ai/api/projects/proj_123/arch-auto-loop/runs/run_123/proposals',
+      options: { method: 'GET', headers: studioHeaders() },
+      timeoutMs: 15_000,
+    });
+    expect(JSON.parse(raw)).toMatchObject({
+      success: true,
+      data: {
+        proposals: [
+          {
+            id: 'proposal-1',
+            status: 'rejected',
+            gateResults: [
+              { gate: 'model_first_semantic_evidence_contract', status: 'failed' },
+              { gate: 'auto_continuable_repair_block_rejected', status: 'skipped' },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  it('requires a runId to list Auto Loop repair proposals', async () => {
+    const fetchRecorder = createFetchRecorder();
+
+    const raw = await platformArchAutoLoop(
+      { action: 'list_proposals', projectId: 'proj_123' },
+      createContext('https://agents-dev.kore.ai'),
+      fetchRecorder.dependencies,
+    );
+
+    expect(JSON.parse(raw)).toEqual({
+      success: false,
+      error: 'runId is required for this action.',
+    });
+    expect(fetchRecorder.calls).toEqual([]);
   });
 
   it('executes Auto Loop actions and records decisions against the run endpoints', async () => {

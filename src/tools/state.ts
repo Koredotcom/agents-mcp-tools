@@ -6,18 +6,40 @@
 
 import { z } from 'zod';
 import type { DebugContext } from './index.js';
+import { describeTransportRelease } from './transport-release.js';
 import type { AgentState } from '../types.js';
+import {
+  buildHistoricalSessionDetailPath,
+  makeEvidenceMetadata,
+  makeRuntimeEvidenceMetadata,
+  makeRuntimeFailureEvidence,
+  readRuntimeBounded,
+} from './historical-runtime.js';
 
 export const getCurrentStateSchema = z.object({
   sessionId: z.string().optional().describe('Session ID (uses active session if not specified)'),
+  projectId: z.string().optional().describe('Project ID required for historical Runtime reads'),
+  source: z
+    .enum(['live', 'historical'])
+    .optional()
+    .default('live')
+    .describe('Evidence source. live uses the local session; historical reads persisted state.'),
 });
 
-export type GetCurrentStateArgs = z.infer<typeof getCurrentStateSchema>;
+export const legacyGetCurrentStateSchema = z.object({
+  sessionId: z.string().optional().describe('Session ID (uses active session if not specified)'),
+});
+
+export type GetCurrentStateArgs = z.input<typeof getCurrentStateSchema>;
 
 export async function getCurrentState(
   args: GetCurrentStateArgs,
   ctx: DebugContext,
 ): Promise<string> {
+  if ((args.source ?? 'live') === 'historical') {
+    return getHistoricalState(args, ctx);
+  }
+
   // Use active session if not specified
   const sessionId = args.sessionId || ctx.sessionStore.getActiveSessionId();
 
@@ -53,7 +75,8 @@ export async function getCurrentState(
   if (ctx.sessionConnections && wsClient === ctx.wsClient) {
     return JSON.stringify({
       success: false,
-      error: `Dedicated connection unavailable for session: ${sessionId}. Load the agent again.`,
+      error: `Dedicated connection unavailable for session: ${sessionId}. Reattach it with debug_resume_session; debug_load_agent would start a new conversation.`,
+      ...describeTransportRelease(ctx, sessionId),
     });
   }
 
@@ -121,6 +144,83 @@ export async function getCurrentState(
     state: null,
     message: 'No state available yet. Send a message to the agent first.',
   });
+}
+
+async function getHistoricalState(args: GetCurrentStateArgs, ctx: DebugContext): Promise<string> {
+  if (!args.projectId || !args.sessionId) {
+    return JSON.stringify({
+      success: false,
+      source: 'historical',
+      error: 'projectId and sessionId are required for historical state reads.',
+      evidence: makeEvidenceMetadata({
+        source: 'runtime.session',
+        completeness: 'unavailable',
+        errors: [
+          {
+            source: 'mcp-debug',
+            code: 'HISTORICAL_TARGET_REQUIRED',
+            message: 'A projectId and sessionId are required for historical state reads.',
+          },
+        ],
+      }),
+    });
+  }
+
+  const result = await readRuntimeBounded(
+    ctx,
+    buildHistoricalSessionDetailPath(args.projectId, args.sessionId),
+  );
+  if (!result.success) {
+    const evidence = makeRuntimeFailureEvidence(result, 'runtime.session');
+    return JSON.stringify({
+      ...result,
+      source: 'historical',
+      sessionId: args.sessionId,
+      ...(evidence ? { evidence } : {}),
+    });
+  }
+
+  const session = asRecord(result.body.session);
+  const state = session?.state;
+  const bounded =
+    state === undefined
+      ? { state: null, truncated: false }
+      : boundStateForResponse(state as AgentState);
+  return JSON.stringify({
+    success: true,
+    source: 'historical',
+    sessionId: args.sessionId,
+    agentId: typeof session?.agentName === 'string' ? session.agentName : undefined,
+    state: bounded.state,
+    ...(typeof session?.lastActivityAt === 'string'
+      ? { lastActivityAt: session.lastActivityAt }
+      : {}),
+    ...(bounded.truncated ? { stateTruncated: true, stateByteLimit: bounded.byteLimit } : {}),
+    evidence: makeRuntimeEvidenceMetadata({
+      body: result.body,
+      fallbackSource: 'runtime.session',
+      eventCount: state === undefined ? 0 : 1,
+      returnedCount: state === undefined ? 0 : 1,
+      isTruncated: bounded.truncated,
+      sourceChain: ['runtime.session'],
+      warnings:
+        state === undefined
+          ? [
+              {
+                source: 'runtime.session',
+                code: 'SESSION_STATE_UNAVAILABLE',
+                message: 'The persisted session did not contain state.',
+              },
+            ]
+          : [],
+    }),
+  });
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
 // =============================================================================

@@ -43,9 +43,21 @@ describe('Embedded documentation fallback', () => {
     expect(ABL_DOCS['mcp/abl-repair-loop']).toContain('compiledRuntimeConstraints');
     expect(ABL_DOCS['mcp/agent-tables']).toContain('Agent Tables');
     expect(ABL_DOCS['mcp/agent-tables']).toContain('Best-fit use cases');
+    expect(ABL_DOCS['mcp/feedback-templates']).toContain('FEEDBACK_TEMPLATE: Post_Chat_NPS');
+    expect(ABL_DOCS['mcp/feedback-templates']).toContain('platform_agents:edit_dsl');
+    expect(ABL_DOCS['mcp/feedback-templates']).toContain('sourceHash');
+    expect(ABL_DOCS['mcp/prompt-library']).toContain('platform_agents:set_prompt_ref');
+    expect(ABL_DOCS['mcp/prompt-library']).toContain('platform_agents:get_prompt_ref');
+    expect(ABL_DOCS['mcp/prompt-library']).toContain('tenantModelId');
+    expect(ABL_DOCS['mcp/project-completion']).toContain('test_connection');
+    expect(ABL_DOCS['mcp/project-build-playbook']).toContain('platform_versions:publish');
+    expect(ABL_DOCS['mcp/project-build-playbook']).toContain('platform_agents:create');
+    expect(ABL_DOCS['mcp/platform-contract']).toContain('direct resource edits');
+    expect(ABL_DOCS['mcp/platform-contract']).toContain('whole project package');
   });
 
   test('DOC_TOPICS exposes topic metadata', () => {
+    expect(DOC_TOPICS.map(({ id }) => id).sort()).toEqual(Object.keys(ABL_DOCS).sort());
     expect(DOC_TOPICS).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -60,7 +72,32 @@ describe('Embedded documentation fallback', () => {
           id: 'mcp/agent-tables',
           title: 'Agent Tables MCP Guide',
         }),
+        expect.objectContaining({
+          id: 'mcp/feedback-templates',
+          title: 'Feedback Templates and Agent Editing',
+        }),
+        expect.objectContaining({
+          id: 'mcp/prompt-library',
+          title: 'Prompt Library and Agent Pins',
+        }),
+        expect.objectContaining({
+          id: 'mcp/project-completion',
+          title: 'External Agents, Alerts, and Omnichannel',
+        }),
+        expect.objectContaining({
+          id: 'mcp/project-build-playbook',
+          title: 'Build a Project with Arch MCP',
+        }),
       ]),
+    );
+  });
+
+  test('finds the cross-feature project sequence and direct-edit rule offline', () => {
+    expect(searchDocumentation('build a project with arch mcp')[0]).toMatchObject({
+      id: 'mcp/project-build-playbook',
+    });
+    expect(searchDocumentation('external agents alerts omnichannel')).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'mcp/project-completion' })]),
     );
   });
 
@@ -129,6 +166,18 @@ describe('debug_docs fallback behavior', () => {
 
     expect(result.source).toBe('embedded');
     expect(result.total).toBeGreaterThan(0);
+  });
+
+  test('serves the project build playbook directly to an offline MCP client', async () => {
+    const result = JSON.parse(
+      await docs({ topic: 'mcp/project-build-playbook' }, disconnectedCtx),
+    ) as {
+      source: string;
+      content: string;
+    };
+    expect(result.source).toBe('embedded');
+    expect(result.content).toContain('platform_versions:publish');
+    expect(result.content).toContain('platform_import_export:import');
   });
 
   test('uses embedded search when authenticated Studio context is missing', async () => {

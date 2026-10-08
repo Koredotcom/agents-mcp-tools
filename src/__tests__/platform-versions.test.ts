@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { DebugContext } from '../tools/index.js';
 import {
+  legacyPlatformVersionsSchema,
   platformVersions,
   platformVersionsSchema,
   type PlatformVersionsArgs,
@@ -44,6 +45,13 @@ function parse(text: string): Record<string, unknown> {
 const base = { projectId: 'project-1', agentName: 'support' } as const;
 
 describe('platformVersions', () => {
+  it('keeps offset out of the legacy-v1 input contract', () => {
+    expect(legacyPlatformVersionsSchema.parse({ ...base, action: 'list', offset: 50 })).toEqual({
+      ...base,
+      action: 'list',
+    });
+  });
+
   it('retains one registered tool with the current actions', () => {
     expect(tools.filter(({ name }) => name === 'platform_versions')).toHaveLength(1);
     expect(
@@ -71,6 +79,35 @@ describe('platformVersions', () => {
     expect(parse(await platformVersions(args, ctx))).toMatchObject({ success: true });
     expect(calls).toEqual([{ method: 'GET', path: expectedPath }]);
   });
+
+  it.each([
+    ['list', undefined, '/api/projects/project-1/agents/support/versions?limit=25&offset=50'],
+    [
+      'qualifications',
+      '1.0.0',
+      '/api/projects/project-1/agents/support/versions/1.0.0/qualifications?limit=25&offset=50',
+    ],
+    [
+      'audit',
+      '1.0.0',
+      '/api/projects/project-1/agents/support/versions/1.0.0/audit?limit=25&offset=50',
+    ],
+  ] as const)(
+    'forwards optional pagination for %s without changing the route',
+    async (action, version, expectedPath) => {
+      const { calls, ctx } = harness([{ value: action }]);
+      const args = platformVersionsSchema.parse({
+        ...base,
+        action,
+        ...(version ? { version } : {}),
+        limit: 25,
+        offset: 50,
+      });
+
+      expect(parse(await platformVersions(args, ctx))).toMatchObject({ success: true });
+      expect(calls).toEqual([{ method: 'GET', path: expectedPath }]);
+    },
+  );
 
   it('publishes with the authoritative companion-aware draft hash and one mutation', async () => {
     const dsl = 'AGENT: Café\nGOAL: "help"\n';

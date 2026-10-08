@@ -25,6 +25,7 @@ const columnSchema = z
       'enum',
       'reference',
       'json',
+      'array',
     ]),
     required: z.boolean().optional(),
     default: z.unknown().optional(),

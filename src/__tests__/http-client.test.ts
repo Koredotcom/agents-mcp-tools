@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   HttpClient,
+  HttpResponseError,
   HttpResponseDecodeError,
   type BoundedHttpResult,
 } from '../client/http-client.js';
@@ -189,6 +190,67 @@ describe('HttpClient', () => {
       );
     });
 
+    test.each([
+      ['get', (httpClient: HttpClient) => httpClient.get('/api/test')],
+      ['post', (httpClient: HttpClient) => httpClient.post('/api/test', {})],
+      ['put', (httpClient: HttpClient) => httpClient.put('/api/test', {})],
+      ['del', (httpClient: HttpClient) => httpClient.del('/api/test')],
+    ] as const)(
+      '%s exposes one sanitized structured HTTP error contract',
+      async (_method, call) => {
+        globalThis.fetch = vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              success: false,
+              error: {
+                code: 'VALIDATION_FAILED',
+                message: 'The request is invalid',
+                fields: { name: ['is required'] },
+                details: { reason: 'missing name' },
+                token: 'do-not-leak',
+              },
+              requestId: 'body-request-id',
+            }),
+            {
+              status: 422,
+              statusText: 'Unprocessable Entity',
+              headers: {
+                'x-request-id': 'header-request-id',
+                'x-correlation-id': 'header-correlation-id',
+                'x-trace-id': 'header-trace-id',
+              },
+            },
+          ),
+        );
+
+        const caught = await call(client).catch((error: unknown) => error);
+        expect(caught).toBeInstanceOf(HttpResponseError);
+        expect(caught).toMatchObject({
+          status: 422,
+          statusText: 'Unprocessable Entity',
+          body: {
+            success: false,
+            error: {
+              code: 'VALIDATION_FAILED',
+              message: 'The request is invalid',
+              fields: { name: ['is required'] },
+              details: { reason: 'missing name' },
+              token: '[REDACTED]',
+            },
+            requestId: 'body-request-id',
+          },
+          code: 'VALIDATION_FAILED',
+          fields: { name: ['is required'] },
+          details: { reason: 'missing name' },
+          requestId: 'header-request-id',
+          correlationId: 'header-correlation-id',
+          traceId: 'header-trace-id',
+        });
+        expect((caught as Error).message).toContain('failed: 422 Unprocessable Entity');
+        expect((caught as Error).message).not.toContain('do-not-leak');
+      },
+    );
+
     test('returns parsed JSON on success and supports an omitted body', async () => {
       globalThis.fetch = vi.fn().mockResolvedValue(
         new Response(JSON.stringify({ success: true }), {
@@ -215,8 +277,24 @@ describe('HttpClient', () => {
           text: () => Promise.reject(new Error('unreadable')),
         });
 
-      await expect(client.post('/api/test')).rejects.toThrow('authorization=[REDACTED]');
-      await expect(client.post('/api/test')).rejects.toThrow('POST /api/test failed: 500 Broken');
+      const textError = await client.post('/api/test').catch((error: unknown) => error);
+      const unreadableError = await client.post('/api/test').catch((error: unknown) => error);
+
+      expect(textError).toBeInstanceOf(HttpResponseError);
+      expect(textError).toMatchObject({
+        status: 400,
+        body: 'authorization=[REDACTED]',
+        hasBody: true,
+      });
+      expect((textError as Error).message).toContain('authorization=[REDACTED]');
+      expect(unreadableError).toBeInstanceOf(HttpResponseError);
+      expect(unreadableError).toMatchObject({
+        status: 500,
+        statusText: 'Broken',
+        body: null,
+        hasBody: false,
+      });
+      expect((unreadableError as Error).message).toBe('POST /api/test failed: 500 Broken');
     });
   });
 
@@ -234,6 +312,72 @@ describe('HttpClient', () => {
 
       await expect(client.listAgents()).resolves.toEqual({ agents: {} });
       await expect(client.listAgents()).rejects.toThrow('Failed to list agents: Unavailable');
+    });
+
+    test('listAgents and getAgent preserve structured failures through the shared error type', async () => {
+      globalThis.fetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ error: { code: 'AGENT_LIST_FAILED', message: 'Denied' } }),
+            {
+              status: 403,
+              statusText: 'Forbidden',
+            },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ error: { code: 'AGENT_READ_FAILED', message: 'Denied' } }),
+            {
+              status: 500,
+              statusText: 'Broken',
+            },
+          ),
+        );
+
+      const listError = await client.listAgents().catch((error: unknown) => error);
+      const agentError = await client
+        .getAgent('ignored', 'broken')
+        .catch((error: unknown) => error);
+
+      expect(listError).toBeInstanceOf(HttpResponseError);
+      expect(listError).toMatchObject({
+        status: 403,
+        code: 'AGENT_LIST_FAILED',
+        body: { error: { code: 'AGENT_LIST_FAILED', message: 'Denied' } },
+      });
+      expect(agentError).toBeInstanceOf(HttpResponseError);
+      expect(agentError).toMatchObject({
+        status: 500,
+        code: 'AGENT_READ_FAILED',
+        body: { error: { code: 'AGENT_READ_FAILED', message: 'Denied' } },
+      });
+    });
+
+    test('listAgents sends bounded pagination and optional project scope', async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            success: true,
+            total: 2,
+            agents: [{ id: 'agent-1', name: 'alpha-agent', projectId: 'project-1' }],
+            offset: 1,
+            limit: 1,
+            hasMore: true,
+            nextOffset: 2,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+      await expect(
+        client.listAgents({ limit: 1, offset: 1, projectId: 'project-1' }),
+      ).resolves.toMatchObject({ offset: 1, limit: 1, hasMore: true });
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        'http://localhost:3112/api/agents?limit=1&offset=1&projectId=project-1',
+        expect.any(Object),
+      );
     });
 
     test('getAgent encodes names and handles success, not found, and failure', async () => {

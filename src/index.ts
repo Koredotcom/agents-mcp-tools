@@ -38,7 +38,7 @@ export * from './types.js';
 
 // Re-export clients
 export { WebSocketClient } from './client/websocket-client.js';
-export { HttpClient } from './client/http-client.js';
+export { HttpClient, HttpResponseError } from './client/http-client.js';
 export { EventBuffer } from './client/event-buffer.js';
 
 // Re-export stores

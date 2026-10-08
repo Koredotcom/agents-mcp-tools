@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import type { DebugContext } from './index.js';
 import { resolveRuntimeOwnedPath } from '../utils/url.js';
+import { sanitizeResponseBounded } from '../utils/sanitize.js';
 
 // =============================================================================
 // SCHEMA
@@ -88,9 +89,17 @@ interface DiagnosticReport {
   timestamp: string;
 }
 
+interface DiagnosticEvidenceMeta {
+  source?: string;
+  completeness?: string;
+}
+
 interface ApiResponse {
   success: boolean;
-  data: DiagnosticReport;
+  data?: DiagnosticReport;
+  _meta?: {
+    evidence?: DiagnosticEvidenceMeta;
+  };
 }
 
 // =============================================================================
@@ -131,46 +140,68 @@ export async function diagnose(args: DiagnoseArgs, ctx: DebugContext): Promise<s
   }
 
   try {
-    let report: DiagnosticReport;
-
     if (sessionId) {
       const resp = await ctx.httpClient.get<ApiResponse>(
         resolveRuntimeOwnedPath(
           ctx.httpClient,
-          `/api/projects/${projectId}/diagnostics/sessions/${sessionId}?depth=${depth}`,
+          `/api/projects/${encodeURIComponent(projectId)}/diagnostics/sessions/${encodeURIComponent(sessionId)}?depth=${encodeURIComponent(depth)}`,
         ),
       );
-      report = resp.data;
+      if (!isDiagnosticResponse(resp)) {
+        throw new Error('Runtime returned a malformed diagnostic response.');
+      }
+      return configOnly
+        ? formatConfigOnlyReport(resp.data, resp._meta?.evidence)
+        : formatDiagnosticReport(resp.data, resp._meta?.evidence);
     } else {
       const resp = await ctx.httpClient.get<ApiResponse>(
         resolveRuntimeOwnedPath(
           ctx.httpClient,
-          `/api/projects/${projectId}/diagnostics/agents/${agentName}`,
+          `/api/projects/${encodeURIComponent(projectId)}/diagnostics/agents/${encodeURIComponent(agentName ?? '')}`,
         ),
       );
-      report = resp.data;
+      if (!isDiagnosticResponse(resp)) {
+        throw new Error('Runtime returned a malformed diagnostic response.');
+      }
+      return configOnly
+        ? formatConfigOnlyReport(resp.data, resp._meta?.evidence)
+        : formatDiagnosticReport(resp.data, resp._meta?.evidence);
     }
-
-    if (configOnly) {
-      return formatConfigOnlyReport(report);
-    }
-
-    return formatDiagnosticReport(report);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const safeMessage = String(sanitizeResponseBounded(message)).slice(0, 512);
     return JSON.stringify({
       success: false,
-      error: `Diagnostic request failed: ${message}`,
+      error: `Diagnostic request failed: ${safeMessage}`,
       hint: 'Ensure the runtime is running and you are connected (platform_connect).',
     });
   }
+}
+
+function isDiagnosticResponse(
+  response: ApiResponse,
+): response is ApiResponse & { data: DiagnosticReport } {
+  return (
+    response.success === true &&
+    !!response.data &&
+    typeof response.data.status === 'string' &&
+    !!response.data.target &&
+    typeof response.data.target.id === 'string' &&
+    Array.isArray(response.data.findings) &&
+    !!response.data.summary &&
+    Array.isArray(response.data.summary.analyzersRun) &&
+    typeof response.data.timestamp === 'string'
+  );
 }
 
 // =============================================================================
 // FORMATTING
 // =============================================================================
 
-function formatDiagnosticReport(report: DiagnosticReport): string {
+function formatDiagnosticReport(
+  report: DiagnosticReport,
+  evidence?: DiagnosticEvidenceMeta,
+): string {
   const lines: string[] = [];
 
   // Status line
@@ -181,6 +212,11 @@ function formatDiagnosticReport(report: DiagnosticReport): string {
   lines.push(
     `Timestamp: ${report.timestamp} | Analyzers: ${report.summary.analyzersRun.join(', ')}`,
   );
+  if (evidence) {
+    lines.push(
+      `Evidence: ${evidence.source || 'runtime.diagnostics'} (${evidence.completeness || 'complete'})`,
+    );
+  }
   lines.push(
     `Totals: ${report.summary.errors} errors, ${report.summary.warnings} warnings, ${report.summary.infos} info`,
   );
@@ -220,10 +256,18 @@ function formatDiagnosticReport(report: DiagnosticReport): string {
   return lines.join('\n');
 }
 
-function formatConfigOnlyReport(report: DiagnosticReport): string {
+function formatConfigOnlyReport(
+  report: DiagnosticReport,
+  evidence?: DiagnosticEvidenceMeta,
+): string {
   const lines: string[] = [];
 
   lines.push(`INSPECT: ${report.target.agentName} -- ${report.status.toUpperCase()}`);
+  if (evidence) {
+    lines.push(
+      `Evidence: ${evidence.source || 'runtime.diagnostics'} (${evidence.completeness || 'complete'})`,
+    );
+  }
   lines.push('');
 
   const { config } = report;

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocketClient } from '../client/websocket-client.js';
 import type { DebugContext } from '../tools/index.js';
-import { loadAgent } from '../tools/agents.js';
+import { loadAgent, loadAgentSchema } from '../tools/agents.js';
 import { sendMessage } from '../tools/interaction.js';
 import { getCurrentState } from '../tools/state.js';
 import { SessionStore } from '../store/session-store.js';
@@ -375,6 +375,39 @@ describe('ABLP-4438 session transport ownership', () => {
     expect(originalLoaded).toHaveBeenCalledOnce();
   });
 
+  it('forwards supported Runtime load options without changing the legacy call shape', async () => {
+    const controlClient = createClient('options-session');
+    const context = {
+      wsClient: controlClient,
+      httpClient: {},
+      sessionStore: new SessionStore(),
+      traceStore: new TraceStore(),
+      authenticate: vi.fn(),
+    } as unknown as DebugContext;
+    const args = loadAgentSchema.parse({
+      agentPath: 'test/options',
+      projectId: 'p',
+      deploymentId: 'deployment-1',
+      environment: 'staging',
+      versionId: 'version-1',
+      initialMessage: 'hello',
+      callerData: { customerId: 'customer-1' },
+      interactionContext: { locale: 'en-US', timezone: 'UTC' },
+    });
+
+    expect(JSON.parse(await loadAgent(args, context))).toEqual(
+      expect.objectContaining({ success: true, sessionId: 'options-session' }),
+    );
+    expect(controlClient.loadAgent).toHaveBeenCalledWith('test/options', 'p', {
+      deploymentId: 'deployment-1',
+      environment: 'staging',
+      versionId: 'version-1',
+      initialMessage: 'hello',
+      callerData: { customerId: 'customer-1' },
+      interactionContext: { locale: 'en-US', timezone: 'UTC' },
+    });
+  });
+
   it('rejects loads while disconnected and cleans up synchronous send failures', async () => {
     const disconnected = createClient('disconnected');
     disconnected.isConnected.mockReturnValue(false);
@@ -484,14 +517,13 @@ describe('ABLP-4438 session transport ownership', () => {
       },
     } as unknown as DebugContext;
 
-    expect(
-      JSON.parse(
-        await sendMessage(
-          { sessionId: 'session', text: 'hi', waitForResponse: true, timeout: 100 },
-          context,
-        ),
+    const answered = JSON.parse(
+      await sendMessage(
+        { sessionId: 'session', text: 'hi', waitForResponse: true, timeout: 100 },
+        context,
       ),
-    ).toEqual({
+    );
+    expect(answered).toMatchObject({
       success: true,
       // A response frame alone is not an answer: the envelope now states the
       // turn outcome, and this session produced no failure events.
@@ -502,6 +534,7 @@ describe('ABLP-4438 session transport ownership', () => {
       response: 'hello',
       responseLength: 5,
     });
+    expect(answered.requestId).toMatch(/^mcp-/);
     expect(originalStart).toHaveBeenCalledTimes(2);
     expect(originalChunk).toHaveBeenCalledTimes(2);
     expect(originalEnd).toHaveBeenCalledTimes(2);
@@ -530,14 +563,23 @@ describe('ABLP-4438 session transport ownership', () => {
     child.sendMessage.mockImplementation(function (this: typeof child) {
       queueMicrotask(() => this.onError?.('Runtime rejected the turn'));
     });
-    expect(
-      JSON.parse(
-        await sendMessage(
-          { sessionId: 'session', text: 'hi', waitForResponse: true, timeout: 100 },
-          context,
-        ),
+    const rejected = JSON.parse(
+      await sendMessage(
+        { sessionId: 'session', text: 'hi', waitForResponse: true, timeout: 100 },
+        context,
       ),
-    ).toEqual({ success: false, error: 'Runtime rejected the turn' });
+    );
+    expect(rejected).toMatchObject({
+      success: false,
+      error: 'Runtime rejected the turn',
+      turnStatus: 'unknown',
+      retryAdvice: { action: 'query_before_retry' },
+    });
+    expect(rejected.retryAdvice.query).toMatchObject({
+      tool: 'debug_session_history',
+      action: 'get',
+    });
+    expect(rejected.requestId).toMatch(/^mcp-/);
 
     child.sendMessage.mockImplementation(function (this: typeof child) {
       queueMicrotask(() => {
@@ -545,18 +587,20 @@ describe('ABLP-4438 session transport ownership', () => {
         this.onResponseChunk?.('session', 'message-2', 'partial');
       });
     });
-    expect(
-      JSON.parse(
-        await sendMessage(
-          { sessionId: 'session', text: 'again', waitForResponse: true, timeout: 1 },
-          context,
-        ),
+    const timedOut = JSON.parse(
+      await sendMessage(
+        { sessionId: 'session', text: 'again', waitForResponse: true, timeout: 1 },
+        context,
       ),
-    ).toEqual({
+    );
+    expect(timedOut).toMatchObject({
       success: false,
       error: 'Timeout waiting for response',
       partialResponse: 'partial',
+      turnStatus: 'unknown',
+      retryAdvice: { action: 'query_before_retry' },
     });
+    expect(timedOut.requestId).toMatch(/^mcp-/);
 
     child.isConnected.mockReturnValue(false);
     expect(
@@ -588,7 +632,12 @@ describe('ABLP-4438 session transport ownership', () => {
       ),
     ).toEqual({
       success: false,
-      error: 'Dedicated connection unavailable for session: session. Load the agent again.',
+      error:
+        'Dedicated connection unavailable for session: session. Reattach it with debug_resume_session; debug_load_agent would start a new conversation.',
+      // ABLP-4438: the identity survives the transport, so the caller is told
+      // this is recoverable rather than being told the session is gone.
+      recoverable: true,
+      reasonCode: 'TRANSPORT_RELEASED',
     });
     expect(control.sendMessage).not.toHaveBeenCalled();
   });
@@ -644,7 +693,12 @@ describe('ABLP-4438 session transport ownership', () => {
       JSON.parse(await getCurrentState({ sessionId: 'disconnected' }, isolatedContext)),
     ).toEqual({
       success: false,
-      error: 'Dedicated connection unavailable for session: disconnected. Load the agent again.',
+      error:
+        'Dedicated connection unavailable for session: disconnected. Reattach it with debug_resume_session; debug_load_agent would start a new conversation.',
+      // ABLP-4438: the identity survives the transport, so the caller is told
+      // this is recoverable rather than being told the session is gone.
+      recoverable: true,
+      reasonCode: 'TRANSPORT_RELEASED',
     });
     expect(control.getState).not.toHaveBeenCalled();
   });

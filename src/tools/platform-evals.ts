@@ -263,7 +263,9 @@ export async function platformEvalSets(
     }
   }
   if (args.target && (hasOwn(args.body, 'evalTarget') || hasOwn(args.body, 'target'))) {
-    return jsonError(new Error('Provide evalTarget through the typed target field, not both fields.'));
+    return jsonError(
+      new Error('Provide evalTarget through the typed target field, not both fields.'),
+    );
   }
   return runCollectionTool(
     ctx,

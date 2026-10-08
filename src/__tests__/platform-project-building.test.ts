@@ -189,7 +189,7 @@ describe('Arch project-building MCP tools', () => {
       paramMapping: { amount: '$.refund_amount' },
     });
     expect(result.nextActions.join(' ')).toContain('platform_agents');
-    expect(result.nextActions.join(' ')).toContain('platform_versions');
+    expect(result.nextActions.join(' ')).toContain('platform_workflows(action: "publish"');
   });
 
   it.each([

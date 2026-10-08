@@ -22,19 +22,33 @@ import type { SessionConnectionProvider } from '../client/session-connection-reg
 
 // Import tools
 import { connect, connectSchema } from './connect.js';
-import { listAgents, listAgentsSchema, loadAgent, loadAgentSchema } from './agents.js';
-import { traces, tracesSchema } from './traces.js';
+import {
+  legacyListAgentsSchema,
+  legacyLoadAgentSchema,
+  listAgents,
+  listAgentsSchema,
+  loadAgent,
+  loadAgentSchema,
+} from './agents.js';
+import { traces, tracesSchema, legacyTracesSchema } from './traces.js';
 import {
   sessionHistory,
   sessionHistorySchema,
+  legacySessionHistorySchema,
   SESSION_HISTORY_INPUT_SCHEMA,
+  LEGACY_SESSION_HISTORY_INPUT_SCHEMA,
   SESSION_HISTORY_TOOL_ANNOTATIONS,
 } from './session-history.js';
-import { getCurrentState, getCurrentStateSchema } from './state.js';
-import { getSpanTree, getSpanTreeSchema } from './spans.js';
-import { getErrors, getErrorsSchema } from './errors.js';
-import { explainDecision, explainDecisionSchema } from './decisions.js';
-import { getFlowGraph, getFlowGraphSchema } from './flow.js';
+import { getCurrentState, getCurrentStateSchema, legacyGetCurrentStateSchema } from './state.js';
+import { resumeSession, resumeSessionSchema } from './resume.js';
+import { getSpanTree, getSpanTreeSchema, legacyGetSpanTreeSchema } from './spans.js';
+import { getErrors, getErrorsSchema, legacyGetErrorsSchema } from './errors.js';
+import {
+  explainDecision,
+  explainDecisionSchema,
+  legacyExplainDecisionSchema,
+} from './decisions.js';
+import { getFlowGraph, getFlowGraphSchema, legacyGetFlowGraphSchema } from './flow.js';
 import { sendMessage, sendMessageSchema } from './interaction.js';
 import {
   listActiveSessions,
@@ -43,16 +57,56 @@ import {
   sessionSchema,
 } from './subscription.js';
 import { docs, docsSchema } from './docs.js';
-import { analyzeSession, analyzeSessionSchema } from './analysis.js';
+import { analyzeSession, analyzeSessionSchema, legacyAnalyzeSessionSchema } from './analysis.js';
 import { harnessLogs, harnessLogsSchema } from './harness-logs.js';
 import { diagnose, diagnoseSchema } from './diagnose.js';
 import { platformProjects, platformProjectsSchema } from './platform-projects.js';
 import { platformWorkflows, platformWorkflowsSchema } from './platform-workflows.js';
+import { platformPipelines, platformPipelinesSchema } from './platform-pipelines.js';
+import {
+  platformIngestionPipelines,
+  platformIngestionPipelinesSchema,
+} from './platform-ingestion-pipelines.js';
+import { platformAnalytics, platformAnalyticsSchema } from './platform-analytics.js';
 import { platformAuthProfiles, platformAuthProfilesSchema } from './platform-auth-profiles.js';
 import { platformIntegrations, platformIntegrationsSchema } from './platform-integrations.js';
 import { platformMcpServers, platformMcpServersSchema } from './platform-mcp-servers.js';
-import { platformAgents, platformAgentsSchema } from './platform-agents.js';
-import { platformVersions, platformVersionsSchema } from './platform-versions.js';
+import {
+  platformAgents,
+  platformAgentsSchema,
+  legacyPlatformAgentsSchema,
+} from './platform-agents.js';
+import {
+  legacyPlatformVersionsSchema,
+  platformVersions,
+  platformVersionsSchema,
+} from './platform-versions.js';
+import {
+  platformFeedbackTemplates,
+  platformFeedbackTemplatesSchema,
+} from './platform-feedback-templates.js';
+import { platformPromptLibrary, platformPromptLibrarySchema } from './platform-prompt-library.js';
+import {
+  platformExternalAgents,
+  platformExternalAgentsSchema,
+} from './platform-external-agents.js';
+import { platformAlerts, platformAlertsSchema } from './platform-alerts.js';
+import { platformOmnichannel, platformOmnichannelSchema } from './platform-omnichannel.js';
+import {
+  platformKnowledgeBases,
+  platformKnowledgeBasesSchema,
+} from './platform-knowledge-bases.js';
+import { platformMemory, platformMemorySchema } from './platform-memory.js';
+import { platformInbox, platformInboxSchema } from './platform-inbox.js';
+import {
+  platformBehaviorProfiles,
+  platformBehaviorProfilesSchema,
+} from './platform-behavior-profiles.js';
+import { platformGuardrails, platformGuardrailsSchema } from './platform-guardrails.js';
+import {
+  platformInsightsGenerator,
+  platformInsightsGeneratorSchema,
+} from './platform-insights-generator.js';
 import { platformDeployments, platformDeploymentsSchema } from './platform-deployments.js';
 import { platformSdkChannels, platformSdkChannelsSchema } from './platform-sdk-channels.js';
 import { platformTools, platformToolsSchema } from './platform-tools.js';
@@ -87,8 +141,16 @@ import {
   platformConfigSchema,
 } from './platform-config.js';
 import { platformWorkspaces, platformWorkspacesSchema } from './platform-workspaces.js';
-import { platformArchSop, platformArchSopSchema } from './platform-arch-sop.js';
-import { platformArchAutoLoop, platformArchAutoLoopSchema } from './platform-arch-auto-loop.js';
+import {
+  legacyPlatformArchSopSchema,
+  platformArchSop,
+  platformArchSopSchema,
+} from './platform-arch-sop.js';
+import {
+  legacyPlatformArchAutoLoopSchema,
+  platformArchAutoLoop,
+  platformArchAutoLoopSchema,
+} from './platform-arch-auto-loop.js';
 import { agentTables, agentTablesSchema } from './agent-tables.js';
 import {
   platformProjectBuilder,
@@ -193,8 +255,9 @@ export const tools: ToolDefinition[] = [
     name: 'debug_traces',
     description:
       'Get and search trace events. Filter by type, agent, text, error, or session. ' +
-      'With no search filters (text/agentName/hasError), returns recent events. ' +
-      'With search filters, searches across stored events.',
+      'With no search filters (text/agentName/hasError), returns recent live-buffer events. ' +
+      'With search filters, searches across stored live events. Use source=historical with ' +
+      'projectId and sessionId to query retained Runtime traces after a session ends.',
     schema: tracesSchema,
     handler: traces as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
@@ -210,37 +273,53 @@ export const tools: ToolDefinition[] = [
     handler: sessionHistory,
   },
   {
+    name: 'debug_resume_session',
+    description:
+      'Reattach an existing debug session to a fresh connection after a timeout or dropped ' +
+      'transport, instead of loading the agent again and restarting the conversation from the ' +
+      'entry agent. Runtime may rebuild the session under a new ID, which is reported as ' +
+      'sessionIdChanged.',
+    schema: resumeSessionSchema,
+    handler: resumeSession as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
     name: 'debug_get_current_state',
     description:
-      'Get the current agent state including context, gather progress, flow state, and more.',
+      'Get live agent state including context, gather progress, flow state, and more. Use ' +
+      'source=historical with projectId and sessionId for the persisted state of an ended session.',
     schema: getCurrentStateSchema,
     handler: getCurrentState as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
   {
     name: 'debug_get_span_tree',
     description:
-      'Get hierarchical span tree showing execution flow. Useful for understanding agent behavior.',
+      'Get a hierarchical span tree showing execution flow. The default is live-buffer data; ' +
+      'use source=historical with projectId and sessionId for retained Runtime traces.',
     schema: getSpanTreeSchema,
     handler: getSpanTree as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
   {
     name: 'debug_get_errors',
     description:
-      'Get all errors and warnings from the session. Includes escalations and constraint failures.',
+      'Get errors, warnings, escalations, and constraint failures. The default is live-buffer ' +
+      'data; use source=historical with projectId and sessionId for retained Runtime evidence.',
     schema: getErrorsSchema,
     handler: getErrors as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
   {
     name: 'debug_explain_decision',
     description:
-      'Get detailed explanation of a decision event with surrounding context. Helps understand why the agent made a choice.',
+      'Get a detailed explanation of a decision event with surrounding context. The default is ' +
+      'live data; use source=historical with projectId and sessionId for retained Runtime decisions.',
     schema: explainDecisionSchema,
     handler: explainDecision as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
   {
     name: 'debug_get_flow_graph',
     description:
-      'Get the execution graph for any agent type (scripted, reasoning, or supervisor). Shows flow steps, tools, handoffs, and routing logic. Returns JSON or Mermaid diagram format.',
+      'Get the execution graph for scripted, reasoning, or supervisor agents. The default is ' +
+      'live session context; use source=historical with projectId and sessionId for persisted ' +
+      'session/spec/trace context. Returns JSON or Mermaid format.',
     schema: getFlowGraphSchema,
     handler: getFlowGraph as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
@@ -248,14 +327,15 @@ export const tools: ToolDefinition[] = [
   {
     name: 'debug_list_active_sessions',
     description:
-      'List all active sessions from the server that can be subscribed to. Use this to find sessions created by the UI.',
+      'Live-only: list active sessions from the server that can be subscribed to. Use this to ' +
+      'find currently running sessions created by the UI; use debug_session_history for ended sessions.',
     schema: listActiveSessionsSchema,
     handler: listActiveSessions as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
   {
     name: 'debug_session',
     description:
-      "Subscribe to or unsubscribe from an existing session's trace events. " +
+      "Live-only: subscribe to or unsubscribe from an existing session's trace events. " +
       "Use action='subscribe' to start receiving traces (buffered + live), " +
       "or action='unsubscribe' to stop. Use debug_list_active_sessions to find session IDs.",
     schema: sessionSchema,
@@ -265,7 +345,7 @@ export const tools: ToolDefinition[] = [
   // Documentation tools
   {
     name: 'debug_docs',
-    description: `Get or search Agent ABL documentation from the platform. Requires platform_connect first. Provide 'topic' for full content, 'query' to search, or neither to list all available topics.`,
+    description: `Get or search Agent ABL documentation from the platform. Connect for the full Studio index; embedded MCP guidance remains available offline. Use topic mcp/project-build-playbook for the end-to-end project sequence, a topic for full content, a query to search, or neither to list available topics.`,
     schema: docsSchema,
     handler: docs as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
@@ -279,7 +359,9 @@ export const tools: ToolDefinition[] = [
 - Detected issues (loops, errors, constraint violations, tool failures)
 - Suggestions for fixing problems
 
-Use this as a starting point for debugging - it identifies common issues automatically.`,
+Use this as a starting point for debugging - it identifies common issues automatically. The default
+source=live uses local buffers; use source=historical with projectId and sessionId for retained
+Runtime analysis after the session ends. Historical results include evidence metadata.`,
     schema: analyzeSessionSchema,
     handler: analyzeSession as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
@@ -331,21 +413,42 @@ Requires HARNESS_API_KEY environment variable.`,
   {
     name: 'platform_workflows',
     description:
-      'Manage node-based workflows end-to-end (Studio API → runtime). Actions: list, get, create, update, publish, execute, create_tool (expose a workflow as a ProjectTool for agent use), delete. Create supports every node type: start, end, function, condition, loop, delay, integration, human, data_entry, agent, tool, api. Edge sourceHandle rules: "on_success" for start/function/agent/tool/integration/api/delay/data_entry (+"on_failure" when config.onFailureEnabled); "on_approve"/"on_reject" for human; each condition id + "else" for condition; "on_complete"/"on_failure" for loop.',
+      'Manage node-based workflows end-to-end (Studio API → runtime). Actions: list, get, create, update, publish, execute, create_tool (expose a workflow as a ProjectTool for agent use), delete, list_versions, activate_version, deactivate_version (publish freezes a version; it is not live until activated), list_executions, get_execution (execute returns only an executionId, so poll the run here), approve_step (resolve a human node, which otherwise blocks the run), list_triggers, create_trigger, update_trigger, delete_trigger, fire_trigger and webhook_urls (triggers are managed through these dedicated trigger actions rather than workflow create/update). Create supports every node type: start, end, function, condition, loop, delay, integration, human, data_entry, agent, tool, api. Edge sourceHandle rules: "on_success" for start/function/agent/tool/integration/api/delay/data_entry (+"on_failure" when config.onFailureEnabled); "on_approve"/"on_reject" for human; each condition id + "else" for condition; "on_complete"/"on_failure" for loop.',
     schema: platformWorkflowsSchema,
     handler: platformWorkflows as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
   {
+    name: 'platform_pipelines',
+    description:
+      'Author and operate project durable pipelines, including graph nodes and analytics manifests. Actions: list, get, nodes, triggers, templates, clone_template, create, update, activate, deactivate, test, list_runs, get_run, cancel_run, delete; project_runs, run_health, compare_runs, run_detail, output_schema and query_output read project-scoped observability and custom output rows. This is distinct from platform_workflows and Knowledge Base ingestion pipelines. Inspect node/trigger catalogs, clone a template or create a draft, activate, run, then read the run until terminal. Test starts an asynchronous run.',
+    schema: platformPipelinesSchema,
+    handler: platformPipelines as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_ingestion_pipelines',
+    description:
+      'Manage SearchAI ingestion flows inside one project Knowledge Base. Actions: list, create, update, validate, test_selection, fallback_status, publish, reindex, delete. Create copies the default flow into a draft; update flows, validate, publish, then inspect document and KB health. Publishing changes future ingestion; reindex is a separate confirmed bulk action. This is distinct from durable analytics pipelines.',
+    schema: platformIngestionPipelinesSchema,
+    handler: platformIngestionPipelines as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_analytics',
+    description:
+      'Read authorized project analytics and Insights without generating data. Actions: report (metrics, events, sessions, session-metrics, cost-breakdown, generations, tables), insights (timeseries, outcomes, contained-cost), pipeline_report (summary, breakdown, timeseries, conversations for a supported built-in pipelineType), evaluated_conversations. Use knownSource on sessions, session-metrics, built-in pipeline reports, or evaluated_conversations when separating production, evaluation, and synthetic populations. Limit/offset apply only to paged reports. For custom pipeline output use platform_pipelines:output_schema and query_output.',
+    schema: platformAnalyticsSchema,
+    handler: platformAnalytics as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
     name: 'platform_arch_sop',
     description:
-      'Drive Studio Arch SOP-build sessions through the Studio API. Actions: create_session, get_session, upload_file, send_message, continue, create_project, recover, cancel. Use create_session for SOP/onboarding or in-project Arch sessions, upload_file to upload SOP/source files, send_message to submit SOP-build instructions or fileRefs, and create_project when Arch is ready to materialize the generated project.',
+      'Drive Studio Arch SOP-build sessions and retrieve durable historical evidence through the Studio API. Actions: create_session, get_session, list_sessions, get_journal, get_transcript, get_audit_timeline, upload_file, send_message, review_clarification, continue, create_project, recover, cancel. Use list_sessions to find ended sessions, get_session/get_journal/get_transcript/get_audit_timeline to inspect them after they end, and review_clarification with the exact interactionId/category/stage from the current review card.',
     schema: platformArchSopSchema,
     handler: platformArchSop as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
   {
     name: 'platform_arch_auto_loop',
     description:
-      'Drive Arch Auto Loop repair workflows through the Studio API. Actions: list, create, get, execute_action, record_decision for project-scoped Auto Loop runs.',
+      'Drive Arch Auto Loop repair workflows through the Studio API. Actions: list, create, get, list_proposals (repair proposals with gate results explaining blocked/rejected candidates), execute_action, record_decision for project-scoped Auto Loop runs.',
     schema: platformArchAutoLoopSchema,
     handler: platformArchAutoLoop as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
@@ -373,9 +476,86 @@ Requires HARNESS_API_KEY environment variable.`,
   {
     name: 'platform_agents',
     description:
-      'Manage agents within a project. Actions: list (all agents in project), get (agent details including DSL), save_dsl (update agent DSL). Compilation happens implicitly during version creation.',
+      'Manage agents within a project. Actions: list, get, create (direct Studio POST), edit_dsl (Studio ACL and expectedSourceHash guarded edit), get_prompt_ref (Studio readback of pinned library prompt), set_prompt_ref (Studio ACL-guarded pin or clear), save_dsl (legacy Runtime compatibility write without per-agent ACL or source-hash guard). Read the current hash before edit_dsl; use direct actions, not project import, for agent changes. A prompt pin needs a prompt/version in the same project and takes effect in a later version build. Compilation happens during version creation.',
     schema: platformAgentsSchema,
     handler: platformAgents as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_feedback_templates',
+    description:
+      'Manage project feedback templates directly through Studio. Actions: list, get, references, create, update, delete (confirm required). Create a template before using FEEDBACK_TEMPLATE: <exact name> inside an agent RICH_CONTENT: FEEDBACK block. Read references before rename or delete; referenced authored working copies are guarded. A template alone does not display feedback.',
+    schema: platformFeedbackTemplatesSchema,
+    handler: platformFeedbackTemplates as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_prompt_library',
+    description:
+      'Manage project Prompt Library directly through Studio. Actions: list, get, create, update, delete, list_versions, create_version, get_version, update_version, promote_version, archive_version, references, test, experiment. Create a draft version, optionally test against a configured tenant model (provider cost), promote, then use platform_agents:set_prompt_ref and get_prompt_ref to pin and verify an agent before publishing/deploying. Draft and active versions can be pinned; archived versions cannot. Read references before archive/delete; lifecycle conflicts can return 409. Do not use project import for a prompt or agent edit.',
+    schema: platformPromptLibrarySchema,
+    handler: platformPromptLibrary as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_external_agents',
+    description:
+      'Manage project External Agent Registry directly through Studio. Actions: list, get, create, update, delete (confirm required), test_connection. Use an accessible authProfileId for authenticated endpoints; inline credentials are not accepted. The registry name must match an agent HANDOFF TO target exactly. Create starts asynchronous card discovery, so test connection and then verify a deployed handoff. Do not use project import for a registry edit.',
+    schema: platformExternalAgentsSchema,
+    handler: platformExternalAgents as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_alerts',
+    description:
+      'Manage project alert rules directly through Studio. Actions: metrics, list, create, update, delete (confirm required), test, history. Discover a metricId by subject first, then create a catalog-driven rule with email or AuthProfile-backed webhook delivery. Test evaluates the current metric and wouldFire only; inspect history and real notification events separately. No legacy SQL fields or raw secrets.',
+    schema: platformAlertsSchema,
+    handler: platformAlerts as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_omnichannel',
+    description:
+      'Manage project omnichannel policy and signed-webhook mobile notification integrations through Studio. Actions: get_settings, update_settings, audit, list_mobile, get_mobile, put_mobile, delete_mobile, health_mobile, test_mobile, rotate_mobile. Runtime feature gate and project grants remain authoritative. Use AuthProfile IDs and expectedConfigVersion for mobile writes; no live-session join, contact identity or provider-channel provisioning. Read back policy and mobile health after changes.',
+    schema: platformOmnichannelSchema,
+    handler: platformOmnichannel as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_knowledge_bases',
+    description:
+      'Manage project Knowledge Bases through Studio SearchAI. Actions: list, create, get, update, delete, health, activity, rebuild, list_sources, create_source, add_text, list_documents, delete_source. Create makes a linked SearchAI index and tool; use searchIndexId to add text or sources, then check document and KB health before binding the tool to an agent. Creating a web source only configures it; it does not start a crawl. Rebuild/delete require confirmation. No project import.',
+    schema: platformKnowledgeBasesSchema,
+    handler: platformKnowledgeBases as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_memory',
+    description:
+      'List project persistent-memory declarations from authored agent DSL. Action: list_declarations. Author MEMORY and REMEMBER through platform_agents:edit_dsl, then publish and test runtime recall in an authorized session. The sandbox-only memory value bridge is intentionally unavailable to ordinary MCP project bearers.',
+    schema: platformMemorySchema,
+    handler: platformMemory as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_inbox',
+    description:
+      'Operate project human-task Inbox through Studio. Actions: list, get, responses, assign, claim, resolve, notify_again. A human workflow node creates the task; inspect state and assignee visibility, claim before resolve, choose the authored decision, then read back final state. resolve and notify_again require confirmation.',
+    schema: platformInboxSchema,
+    handler: platformInbox as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_behavior_profiles',
+    description:
+      'Manage project Behaviour Profiles directly through Studio. Actions: list, get, create, update, delete. Raw DSL or structured profile input is validated by Studio. Inspect usedByAgents before rename/delete; reference a profile in agent DSL and build a new version for deployment. No import.',
+    schema: platformBehaviorProfilesSchema,
+    handler: platformBehaviorProfiles as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_guardrails',
+    description:
+      'Manage project Guardrail policies and selected workspace providers. Actions: list_policies, get_policy, create_policy, update_policy, activate_policy, delete_policy, list_providers, provider_impact, select_provider, deselect_provider, update_scanners. Inspect provider catalog/impact and authored rules; Runtime validates rules and active-policy conflicts. Destructive/activation actions require confirmation; verify enforcement in a deployed agent.',
+    schema: platformGuardrailsSchema,
+    handler: platformGuardrails as (args: unknown, ctx: DebugContext) => Promise<string>,
+  },
+  {
+    name: 'platform_insights_generator',
+    description:
+      'Operate entitlement-gated synthetic Insights Generator. Actions: info, dry_run, save. Dry run returns a preview token and configDigest without analytics writes. Save requires both with the exact config and confirm=true, and writes new ClickHouse sessions; use only on an isolated project and verify Insights readback. Never retry an ambiguous save automatically.',
+    schema: platformInsightsGeneratorSchema,
+    handler: platformInsightsGenerator as (args: unknown, ctx: DebugContext) => Promise<string>,
   },
   {
     name: 'platform_versions',
@@ -524,6 +704,7 @@ export const LEGACY_TOOL_NAMES = [
   'debug_send_message',
   'debug_traces',
   'debug_session_history',
+  'debug_resume_session',
   'debug_get_current_state',
   'debug_get_span_tree',
   'debug_get_errors',
@@ -566,8 +747,32 @@ export const LEGACY_TOOL_NAMES = [
 ] as const;
 
 const LEGACY_TOOL_OVERRIDES: Readonly<
-  Partial<Record<string, Pick<ToolDefinition, 'description' | 'schema'>>>
+  Partial<Record<string, Partial<Pick<ToolDefinition, 'description' | 'schema' | 'inputSchema'>>>>
 > = {
+  debug_list_agents: {
+    schema: legacyListAgentsSchema,
+  },
+  debug_load_agent: {
+    schema: legacyLoadAgentSchema,
+  },
+  platform_versions: {
+    schema: legacyPlatformVersionsSchema,
+  },
+  debug_docs: {
+    description: `Get or search Agent ABL documentation from the platform. Requires platform_connect first. Provide 'topic' for full content, 'query' to search, or neither to list all available topics.`,
+    schema: docsSchema,
+  },
+  platform_agents: {
+    description:
+      'Manage agents within a project. Actions: list (all agents in project), get (agent details including DSL), save_dsl (update agent DSL). Compilation happens implicitly during version creation.',
+    schema: legacyPlatformAgentsSchema,
+  },
+  debug_session_history: {
+    description:
+      'List or retrieve retained Runtime session history using the historical offset-based contract.',
+    schema: legacySessionHistorySchema,
+    inputSchema: LEGACY_SESSION_HISTORY_INPUT_SCHEMA,
+  },
   platform_eval_sets: {
     description:
       'Manage eval sets through /api/projects/:projectId/evals/sets. Actions: list, get, create, update, delete.',
@@ -582,6 +787,50 @@ const LEGACY_TOOL_OVERRIDES: Readonly<
     description:
       'Manage project configuration. Actions: get_settings (project settings), update_settings (modify settings), get_llm_config (LLM configuration), update_llm_config (modify LLM config).',
     schema: legacyPlatformConfigSchema,
+  },
+  debug_analyze_session: {
+    description: `Get automated analysis and diagnostics for a live session. Returns summary statistics, current state, detected issues, and suggestions. Historical Runtime-backed analysis is available in current-v2 with source=historical.`,
+    schema: legacyAnalyzeSessionSchema,
+  },
+  debug_traces: {
+    description:
+      'Get and search live trace events. Historical Runtime-backed trace search is available in current-v2 with source=historical.',
+    schema: legacyTracesSchema,
+  },
+  debug_get_current_state: {
+    description:
+      'Get current live agent state. Historical Runtime-backed state is available in current-v2 with source=historical.',
+    schema: legacyGetCurrentStateSchema,
+  },
+  debug_get_errors: {
+    description:
+      'Get errors and warnings from a live session. Historical Runtime-backed errors are available in current-v2 with source=historical.',
+    schema: legacyGetErrorsSchema,
+  },
+  debug_get_span_tree: {
+    description:
+      'Get a span tree for a live session. Historical Runtime-backed span reconstruction is available in current-v2 with source=historical.',
+    schema: legacyGetSpanTreeSchema,
+  },
+  debug_explain_decision: {
+    description:
+      'Explain decisions from a live session. Historical Runtime-backed decision traces are available in current-v2 with source=historical.',
+    schema: legacyExplainDecisionSchema,
+  },
+  debug_get_flow_graph: {
+    description:
+      'Get a flow graph for a live session. Historical Runtime-backed flow context is available in current-v2 with source=historical.',
+    schema: legacyGetFlowGraphSchema,
+  },
+  platform_arch_sop: {
+    description:
+      'Drive Studio Arch SOP-build sessions through the Studio API. Actions: create_session, get_session, upload_file, send_message, continue, create_project, recover, cancel. Use create_session for SOP/onboarding or in-project Arch sessions, upload_file to upload SOP/source files, send_message to submit SOP-build instructions or fileRefs, and create_project when Arch is ready to materialize the generated project.',
+    schema: legacyPlatformArchSopSchema,
+  },
+  platform_arch_auto_loop: {
+    description:
+      'Drive Arch Auto Loop repair workflows through the Studio API. Actions: list, create, get, execute_action, record_decision for project-scoped Auto Loop runs.',
+    schema: legacyPlatformArchAutoLoopSchema,
   },
 };
 
@@ -674,14 +923,23 @@ export function effectiveInputSchema(tool: ToolDefinition): JsonSchema {
 }
 
 function zodTypeToJsonSchema(schema: z.ZodType<unknown>): Record<string, unknown> {
-  // Unwrap optional/default recursively until we get to the base type
+  // Unwrap optional/default/nullable recursively until we get to the base type.
+  //
+  // ZodNullable must be unwrapped here or it matches none of the type branches below and falls
+  // through to the terminal `type: 'string'`, which advertised every nullable field — including
+  // object and record fields — to MCP clients as a string (ABLP-4691). Nullability is carried out
+  // of the loop and re-applied as an explicit null branch so the published schema stays truthful.
   let innerSchema = schema;
+  let nullable = false;
 
   while (true) {
     if (innerSchema instanceof z.ZodOptional) {
       innerSchema = innerSchema.unwrap();
     } else if (innerSchema instanceof z.ZodDefault) {
       innerSchema = innerSchema._def.innerType;
+    } else if (innerSchema instanceof z.ZodNullable) {
+      nullable = true;
+      innerSchema = innerSchema.unwrap();
     } else {
       break;
     }
@@ -694,6 +952,16 @@ function zodTypeToJsonSchema(schema: z.ZodType<unknown>): Record<string, unknown
   if (description) {
     base.description = description;
   }
+
+  const resolved = describeZodType(innerSchema);
+  // Keep the description at the top level rather than inside a branch, so a nullable field reads
+  // the same way to a client as a non-nullable one.
+  return nullable ? { ...base, anyOf: [resolved, { type: 'null' }] } : { ...base, ...resolved };
+}
+
+/** The non-nullable shape of one zod type. Callers own description and nullability. */
+function describeZodType(innerSchema: z.ZodType<unknown>): Record<string, unknown> {
+  const base: Record<string, unknown> = {};
 
   if (innerSchema instanceof z.ZodString) {
     return { ...base, type: 'string' };

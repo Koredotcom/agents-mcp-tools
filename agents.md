@@ -1,5 +1,12 @@
 # packages/mcp-debug — Agent Learnings
 
+## 2026-09-24 — Direct project resources are distinct from package import
+
+**Category**: MCP | authoring | compatibility | feedback
+**Learning**: Project import is a whole-package operation and can replace unrelated project state. Agent creation uses the Studio project agents POST; an opt-in `edit_dsl` uses Studio PUT with an explicit `expectedSourceHash` and existing per-agent ACL. The older Runtime `save_dsl` action remains callable for compatibility but lacks those guards. Feedback templates have six direct Studio-backed actions; the template's exact `name` is referenced under `RICH_CONTENT: FEEDBACK` in agent DSL, and a template alone does not render a survey. The reference scan covers authored working copies, not all published versions.
+**Files**: `src/tools/platform-agents.ts`, `src/tools/platform-feedback-templates.ts`, `src/knowledge/catalog.ts`, `src/docs/index.ts`
+**Impact**: Add future project resource adapters as typed direct actions, keep legacy-v1 discovery frozen, and test direct route effects plus knowledge/dependency guidance. Do not recommend import for single-resource edits or claim release-wide reference coverage from the working-copy lookup.
+
 ## 2026-09-08 — Live trace retention must be explicit (ABLP-4531)
 
 **Category**: MCP | traces | bounded-buffer | compatibility
@@ -78,6 +85,12 @@ four locked contract digests.
 - `platform_workspaces` tests should inject credential read/write dependencies through the tool handler instead of mocking `src/client/credentials.ts`; keep global `fetch` as the external HTTP boundary.
 - Credential-store tests should use temp `XDG_CONFIG_HOME`/`HOME` directories and real files instead of mocking `node:fs`; the credential path helpers resolve environment variables at call time.
 - WebSocket client tests can use an in-process `WebSocketServer` on `127.0.0.1:0` to validate subprotocols, sends, and dispatch without mocking the `ws` package.
+
+## 2026-09-24 — Battle QA Must Follow Through to Runtime Evidence
+
+**Category**: MCP contracts | live QA
+**Learning**: An HTTP 200 can hide failure: Prompt Library test returns `success:true` with zero successful panes, and Runtime can send fallback text with an `agent_error_handled` trace. Convert those cases to explicit MCP failures. SearchAI source creation does not ingest a web page; inline text requires document ingestion plus document/KB health checks. Runtime silently discards incomplete guardrail rules, so MCP must require `guardrailName` and an executable check and read back the persisted rule array. A policy block is proven by a trace naming the rule, while an indexed KB requires processing and retrieval proof.
+**Evidence**: `docs/sdlc-logs/arch-mcp-battle-2026-09-24/installed-mcp-run.jsonl` and `report.md`.
 
 ## 2026-09-07 — A Tool Result Must Match What Happened
 
@@ -723,3 +736,93 @@ official dev dry-run after the artifact installs correctly under the rewritten s
 **Files**: `src/__tests__/guidance-package.e2e.test.ts`
 **Impact**: Future artifact-level tests may use stable executable shims from `node_modules/.bin`, but
 direct module imports must resolve through the active packed package identity.
+
+## 2026-09-21 — Session Identity And Its Transport Are Separate Lifetimes (ABLP-4438)
+
+**Category**: debugging | lifecycle | resource safety | isolation
+**Learning**: A loaded debug session owns two resources with different lifetimes. The dedicated
+WebSocket is bounded and evictable (32 connections, 30-minute idle TTL, LRU). The identity in
+`SessionStore` is what the caller holds and re-uses, and Runtime keeps it addressable after the
+socket goes. Wiring the registry's `onEvict` to `sessionStore.deleteSession` made the bounded
+resource govern the unbounded one, so a session Runtime still served was reported as
+"Session not found" — the reported defect, reintroduced by its own first fix. Releasing a transport
+now marks a typed `transportRelease` on the identity instead of deleting it, and `SessionStore`
+carries its own max size, TTL, and least-recently-active eviction. Any new per-session store must
+carry its own bound; never infer one store's lifetime from another's. Tool errors must separate a
+released transport (recoverable, `reasonCode: TRANSPORT_RELEASED`, additive alongside the unchanged
+message) from an id the store never issued (still a plain not-found), or callers retry forever or
+give up on valid IDs. Read `client.getLastClose()` before `disconnect()`, or our own close overwrites
+Runtime's reason — the close code is the only signal distinguishing a 4000 supersede from a network
+drop, and the client used to discard it entirely.
+**Files**: `src/store/session-store.ts`, `src/client/session-connection-registry.ts`,
+`src/client/websocket-client.ts`, `src/tools/transport-release.ts`, `src/tools/state.ts`,
+`src/tools/interaction.ts`, `src/server.ts`
+**Impact**: Adding `recoverable`/`reasonCode` to error responses does not move the four locked
+contract gates — those cover input schemas, the tool list, and success-path outcome keys — but it
+does break `toEqual` shape locks on error responses, which must be updated in the same change.
+
+## 2026-09-22 — A Registry Key Is Not A Session, And One Transport Can Serve Two Ids (ABLP-4438)
+
+**Category**: debugging | lifecycle | resource safety | observability
+**Learning**: Three defects in this ticket's own fixes, each found only by an independent review of
+the round before, all from conflating an identifier with the thing it names.
+
+Runtime's `sessionToWs` is keyed by KEYS, not sessions: the same socket is registered under the
+session id AND under aliases like `<tenantId>:<contactId>` and `agent_transfer_v2:<tenant>:…` so the
+agent-transfer bridge can find it from an inbound webhook. When a displacement notice was added, the
+key was put on the wire — an internal shape in a field called `sessionId`. Naming the INCOMING
+session instead was worse, not better: every call site registers the session-id key before its
+aliases and `ws.close()` moves a socket to CLOSING synchronously, so the alias branch can only fire
+for a socket holding a DIFFERENT session, and the notice then reported the wrong one as taken. Record
+the session per `(socket, key)` and name the DISPLACED socket's own, and say nothing when it is
+unknown — the bridge has no runtime session to give, and silence beats a plausible wrong id. That
+record must also be REFRESHABLE: the SDK's contact aliases are stable for a whole connection, so the
+registrar skips re-registering them and a write-once record names the connection's first conversation
+forever.
+
+`SessionConnectionRegistry` can legitimately map two ids to ONE client while a rebuilt session is
+retired, so `removeSession` must not disconnect a client another session still holds — evicting the
+retired id otherwise kills the live session's socket, which only notices on its next lookup.
+
+`TransportRelease.reason` answers "why did the debugger release this slot", not "why did the socket
+die". Rewriting it to `superseded` on a 4000 close is right only for `disconnected`; `capacity`,
+`discarded` and `context_reset` name the debugger's own teardown, and `idle_ttl` sweeps on age and
+can sweep a live socket. The close attribution already rides along in `close`, so nothing is lost by
+leaving the reason alone.
+**Files**: `src/client/session-connection-registry.ts`, `src/tools/resume.ts`,
+`apps/runtime/src/services/agent-transfer/session-ws-registry.ts`,
+`apps/runtime/src/websocket/sdk-handler.ts`
+**Impact**: Retiring a session id means retiring it in BOTH stores — the identity store and the
+connection registry — and carrying `state` across, since the decision log lives there and
+`createSession` does not copy it. A test double that spies only create/activate/touch cannot see a
+destructive delete, so the locked contract silently certified a tool that deletes as one that only
+creates.
+
+## 2026-09-24 — Direct project feature tools require complete knowledge contracts
+
+**Category**: MCP | authoring | discovery | verification
+**Learning**: A current-v2 direct Studio adapter is incomplete until its feature semantics,
+dependencies, operation safety, independent evidence inventory, verification guidance, persona,
+offline docs, and schema digest are registered. The catalog rejects missing entries, and its
+legacy-v1 validation must explicitly exclude every current-only tool while preserving the frozen
+46-tool profile. For project authoring, external agent creation starts asynchronous discovery;
+alert test-fire evaluates a metric without delivery; omnichannel settings may return effective
+defaults without a stored document. These distinctions belong in the knowledge and readback
+guidance so an AI builder does not claim completion from a successful write or test response.
+**Files**: `src/tools/platform-external-agents.ts`, `src/tools/platform-alerts.ts`,
+`src/tools/platform-omnichannel.ts`, `src/knowledge/catalog.ts`,
+`src/knowledge/confidence-evidence.ts`, `src/knowledge/verification-guidance.ts`,
+`src/docs/index.ts`
+**Impact**: Add one MCP client/server loopback case for each action, plus source-boundary tests.
+Use direct resource routes; project import is for whole packages. Track SDK/provider channel work
+separately from omnichannel settings and signed mobile webhooks.
+
+## 2026-09-24 — KB ID actions must bind the caller's project
+
+SearchAI's ID routes enforce tenant and token project scope, but a tenant-wide token can access
+multiple projects. An MCP action with both `projectId` and `kbId` or `indexId` must read the resource
+and compare its persisted `projectId` before acting; otherwise the argument can describe one
+project while the ID changes another. The KB detail response uses `knowledgeBase`, and index detail
+uses `index`. This adds one read to an ID action, so keep calls targeted and preserve 429 responses
+without a hidden retry. Verify both a matching live project and a second same-tenant project's
+ID mismatch through the installed stdio MCP.

@@ -8,6 +8,13 @@
 import { z } from 'zod';
 import type { DebugContext } from './index.js';
 import type { TraceEventWithId, DecisionLogEntry } from '../types.js';
+import {
+  buildHistoricalTracesPath,
+  makeEvidenceMetadata,
+  makeRuntimeEvidenceMetadata,
+  makeRuntimeFailureEvidence,
+  readRuntimeBounded,
+} from './historical-runtime.js';
 
 export const explainDecisionSchema = z.object({
   eventId: z.string().optional().describe('Specific event ID to explain'),
@@ -18,14 +25,35 @@ export const explainDecisionSchema = z.object({
     .string()
     .optional()
     .describe('Filter by decision type (handoff, completion, gather_extraction, etc.)'),
+  projectId: z.string().optional().describe('Project ID required for historical Runtime reads'),
+  source: z
+    .enum(['live', 'historical'])
+    .optional()
+    .default('live')
+    .describe('Evidence source. live uses local logs; historical reads persisted decision traces.'),
 });
 
-export type ExplainDecisionArgs = z.infer<typeof explainDecisionSchema>;
+export const legacyExplainDecisionSchema = z.object({
+  eventId: z.string().optional().describe('Specific event ID to explain'),
+  sessionId: z.string().optional().describe('Session ID (uses active session if not specified)'),
+  lastN: z.number().optional().default(5).describe('Number of recent decision entries to return'),
+  turn: z.number().optional().describe('Get all decisions for a specific conversation turn'),
+  type: z
+    .string()
+    .optional()
+    .describe('Filter by decision type (handoff, completion, gather_extraction, etc.)'),
+});
+
+export type ExplainDecisionArgs = z.input<typeof explainDecisionSchema>;
 
 export async function explainDecision(
   args: ExplainDecisionArgs,
   ctx: DebugContext,
 ): Promise<string> {
+  if ((args.source ?? 'live') === 'historical') {
+    return explainHistoricalDecision(args, ctx);
+  }
+
   const { eventId, lastN = 5 } = args;
 
   // Use active session if not specified
@@ -63,6 +91,81 @@ export async function explainDecision(
 
   // Fall back to trace events
   return explainFromTraceEvents(ctx, sessionId!, lastN);
+}
+
+async function explainHistoricalDecision(
+  args: ExplainDecisionArgs,
+  ctx: DebugContext,
+): Promise<string> {
+  if (!args.projectId || !args.sessionId) {
+    return JSON.stringify({
+      success: false,
+      source: 'historical',
+      error: 'projectId and sessionId are required for historical decision reads.',
+      evidence: makeEvidenceMetadata({
+        source: 'runtime.traces',
+        completeness: 'unavailable',
+        errors: [
+          {
+            source: 'mcp-debug',
+            code: 'HISTORICAL_TARGET_REQUIRED',
+            message: 'A projectId and sessionId are required for historical decision reads.',
+          },
+        ],
+      }),
+    });
+  }
+  const result = await readRuntimeBounded(
+    ctx,
+    buildHistoricalTracesPath(args.projectId, args.sessionId, {
+      limit: 1000,
+      offset: 0,
+      types: 'decision,constraint_check,flow_transition,handoff,escalation,delegate_start',
+      source: 'durable',
+    }),
+  );
+  if (!result.success) {
+    const evidence = makeRuntimeFailureEvidence(result, 'runtime.traces');
+    return JSON.stringify({ ...result, source: 'historical', ...(evidence ? { evidence } : {}) });
+  }
+  let events = (Array.isArray(result.body.traces) ? result.body.traces : []).filter(isRecord);
+  if (args.type) {
+    events = events.filter(
+      (event) => event.type === args.type || asRecord(event.data)?.type === args.type,
+    );
+  }
+  if (args.turn !== undefined) {
+    events = events.filter((event) => {
+      const data = asRecord(event.data);
+      return data?.turn === args.turn || data?.turnNumber === args.turn;
+    });
+  }
+  const explanations = events
+    .slice(0, Math.max(1, Math.trunc(args.lastN ?? 5)))
+    .map((event) => explainEvent(event as unknown as TraceEventWithId, ctx));
+  return JSON.stringify({
+    success: true,
+    source: 'historical',
+    sessionId: args.sessionId,
+    count: explanations.length,
+    explanations,
+    evidence: makeRuntimeEvidenceMetadata({
+      body: result.body,
+      fallbackSource: 'runtime.traces',
+      eventCount: events.length,
+      returnedCount: explanations.length,
+      isTruncated: asRecord(result.body._meta)?.is_truncated === true,
+      sourceChain: ['clickhouse_platform_events'],
+    }),
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return isRecord(value) ? value : undefined;
 }
 
 // =============================================================================

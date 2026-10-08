@@ -6,7 +6,7 @@
  */
 
 export const ARCH_MCP_SERVER_NAME = 'arch-agent-platform';
-export const ARCH_MCP_SERVER_VERSION = '1.6.0';
+export const ARCH_MCP_SERVER_VERSION = '1.7.0';
 export const ARCH_MCP_DISPLAY_NAME = 'Arch';
 export const ARCH_MCP_LOG_PREFIX = '[Arch MCP]';
 export const ARCH_MCP_ROUTE_KEY_PREFIX = 'arch-mcp';
@@ -36,6 +36,7 @@ const ARCH_TOOL_CAPABILITY_BY_NAME: Record<string, ArchCapability> = {
   debug_list_agents: 'Debug',
   debug_load_agent: 'Debug',
   debug_send_message: 'Debug',
+  debug_resume_session: 'Debug',
   debug_traces: 'Debug',
   debug_session_history: 'Debug',
   debug_get_current_state: 'Debug',
@@ -59,6 +60,20 @@ const ARCH_TOOL_CAPABILITY_BY_NAME: Record<string, ArchCapability> = {
 
   platform_projects: 'Build',
   platform_agents: 'Build',
+  platform_feedback_templates: 'Build',
+  platform_prompt_library: 'Build',
+  platform_external_agents: 'Build',
+  platform_alerts: 'Build',
+  platform_omnichannel: 'Build',
+  platform_knowledge_bases: 'Build',
+  platform_memory: 'Build',
+  platform_inbox: 'Build',
+  platform_behavior_profiles: 'Build',
+  platform_guardrails: 'Build',
+  platform_insights_generator: 'Analyze',
+  platform_analytics: 'Analyze',
+  platform_pipelines: 'Build',
+  platform_ingestion_pipelines: 'Build',
   platform_versions: 'Build',
   platform_deployments: 'Build',
   platform_tools: 'Build',

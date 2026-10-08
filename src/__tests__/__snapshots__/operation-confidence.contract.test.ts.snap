@@ -362,6 +362,10 @@ exports[`operation confidence focused evidence > debug_list_agents:invoke matche
   "outcomeKeys": [
     "agents",
     "domains",
+    "is_truncated",
+    "limit",
+    "next_offset",
+    "offset",
     "success",
     "total",
   ],
@@ -383,6 +387,24 @@ exports[`operation confidence focused evidence > debug_load_agent:invoke matches
 }
 `;
 
+exports[`operation confidence focused evidence > debug_resume_session:invoke matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "session:create",
+    "session:delete",
+    "session:attach",
+  ],
+  "operationId": "debug_resume_session:invoke",
+  "outcomeKeys": [
+    "message",
+    "requestedSessionId",
+    "sessionId",
+    "sessionIdChanged",
+    "success",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > debug_send_message:invoke matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
@@ -391,11 +413,13 @@ exports[`operation confidence focused evidence > debug_send_message:invoke match
   "operationId": "debug_send_message:invoke",
   "outcomeKeys": [
     "messageId",
+    "requestId",
     "response",
     "responseLength",
     "sentText",
     "sessionId",
     "success",
+    "turnId",
     "turnStatus",
   ],
 }
@@ -434,7 +458,7 @@ exports[`operation confidence focused evidence > debug_session:unsubscribe match
 exports[`operation confidence focused evidence > debug_session_history:get matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
-    "http:GET:/api/projects/projectId-1/sessions/sessionId-1/traces?limit=1&offset=1&types=types-1&eventType=eventType-1&spanId=spanId-1",
+    "http:GET:/api/projects/projectId-1/sessions/sessionId-1/traces?limit=1&offset=1&cursor=cursor-1&snapshot=2026-08-20T00%3A00%3A00.000Z&types=types-1&eventType=eventType-1&spanId=spanId-1&hasError=true&failureCode=failureCode-1&turnId=turnId-1&requestId=requestId-1&traceId=traceId-1",
   ],
   "operationId": "debug_session_history:get",
   "outcomeKeys": [
@@ -451,7 +475,7 @@ exports[`operation confidence focused evidence > debug_session_history:get match
 exports[`operation confidence focused evidence > debug_session_history:list matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
-    "http:GET:/api/projects/projectId-1/sessions?limit=1&offset=1&status=status-1&channel=channel-1&agentName=agentName-1&environment=environment-1&disposition=disposition-1&outcome=outcome-1&q=q-1&mine=true&to=2026-08-20T00%3A00%3A00.000Z&range=1d&sortBy=id&sortDir=asc",
+    "http:GET:/api/projects/projectId-1/sessions?limit=1&offset=1&cursor=cursor-1&snapshot=2026-08-20T00%3A00%3A00.000Z&status=status-1&channel=channel-1&agentName=agentName-1&environment=environment-1&disposition=disposition-1&outcome=outcome-1&hasError=true&failureCode=failureCode-1&turnId=turnId-1&requestId=requestId-1&traceId=traceId-1&q=q-1&mine=true&to=2026-08-20T00%3A00%3A00.000Z&range=1d&sortBy=id&sortDir=asc",
   ],
   "operationId": "debug_session_history:list",
   "outcomeKeys": [
@@ -500,12 +524,51 @@ exports[`operation confidence focused evidence > debug_why_transcript_failed:inv
 }
 `;
 
+exports[`operation confidence focused evidence > platform_agents:create matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/agents",
+  ],
+  "operationId": "platform_agents:create",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_agents:edit_dsl matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PUT:http://127.0.0.1:5173/api/projects/projectId-1/agents/agentName-1/dsl",
+  ],
+  "operationId": "platform_agents:edit_dsl",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_agents:get matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
     "http:GET:/api/projects/projectId-1/agents/agentName-1",
   ],
   "operationId": "platform_agents:get",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_agents:get_prompt_ref matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/agents/agentName-1",
+  ],
+  "operationId": "platform_agents:get_prompt_ref",
   "outcomeKeys": [
     "data",
     "success",
@@ -535,6 +598,159 @@ exports[`operation confidence focused evidence > platform_agents:save_dsl matche
   "outcomeKeys": [
     "data",
     "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_agents:set_prompt_ref matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PATCH:http://127.0.0.1:5173/api/projects/projectId-1/agents/agentName-1",
+  ],
+  "operationId": "platform_agents:set_prompt_ref",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_alerts:create matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/alerts",
+  ],
+  "operationId": "platform_alerts:create",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_alerts:delete matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:DELETE:http://127.0.0.1:5173/api/projects/projectId-1/alerts/alertId-1",
+  ],
+  "operationId": "platform_alerts:delete",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_alerts:history matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/alerts/alertId-1/history",
+  ],
+  "operationId": "platform_alerts:history",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_alerts:list matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/alerts",
+  ],
+  "operationId": "platform_alerts:list",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_alerts:metrics matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/alert-metrics?subject=agent",
+  ],
+  "operationId": "platform_alerts:metrics",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_alerts:test matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/alerts/alertId-1/test",
+  ],
+  "operationId": "platform_alerts:test",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_alerts:update matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PUT:http://127.0.0.1:5173/api/projects/projectId-1/alerts/alertId-1",
+  ],
+  "operationId": "platform_alerts:update",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
   ],
 }
 `;
@@ -584,6 +800,19 @@ exports[`operation confidence focused evidence > platform_arch_auto_loop:list ma
     "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/arch-auto-loop/runs",
   ],
   "operationId": "platform_arch_auto_loop:list",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_arch_auto_loop:list_proposals matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/arch-auto-loop/runs/runId-1/proposals",
+  ],
+  "operationId": "platform_arch_auto_loop:list_proposals",
   "outcomeKeys": [
     "data",
     "success",
@@ -656,6 +885,32 @@ exports[`operation confidence focused evidence > platform_arch_sop:create_sessio
 }
 `;
 
+exports[`operation confidence focused evidence > platform_arch_sop:get_audit_timeline matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/arch-ai/audit-logs/sessions/sessionId-1/timeline?projectId=projectId-1",
+  ],
+  "operationId": "platform_arch_sop:get_audit_timeline",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_arch_sop:get_journal matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/arch-ai/sessions/sessionId-1/journal?projectId=projectId-1&phase=phase-1&type=journalType-1",
+  ],
+  "operationId": "platform_arch_sop:get_journal",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_arch_sop:get_session matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
@@ -669,12 +924,51 @@ exports[`operation confidence focused evidence > platform_arch_sop:get_session m
 }
 `;
 
+exports[`operation confidence focused evidence > platform_arch_sop:get_transcript matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/arch-ai/sessions/sessionId-1/transcript/download",
+  ],
+  "operationId": "platform_arch_sop:get_transcript",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_arch_sop:list_sessions matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/arch-ai/audit-logs/sessions?projectId=projectId-1&userId=userId-1&from=from-1&to=to-1&hasErrors=true&minCost=1&limit=1&offset=1",
+  ],
+  "operationId": "platform_arch_sop:list_sessions",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_arch_sop:recover matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
     "fetch:POST:http://127.0.0.1:5173/api/arch-ai/sessions/sessionId-1/recover",
   ],
   "operationId": "platform_arch_sop:recover",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_arch_sop:review_clarification matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/arch-ai/message",
+  ],
+  "operationId": "platform_arch_sop:review_clarification",
   "outcomeKeys": [
     "data",
     "success",
@@ -908,12 +1202,138 @@ exports[`operation confidence focused evidence > platform_auth_profiles:validate
 }
 `;
 
+exports[`operation confidence focused evidence > platform_behavior_profiles:create matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/behavior-profiles",
+  ],
+  "operationId": "platform_behavior_profiles:create",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_behavior_profiles:delete matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:DELETE:http://127.0.0.1:5173/api/projects/projectId-1/behavior-profiles/profileName-1",
+  ],
+  "operationId": "platform_behavior_profiles:delete",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_behavior_profiles:get matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/behavior-profiles/profileName-1",
+  ],
+  "operationId": "platform_behavior_profiles:get",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_behavior_profiles:list matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/behavior-profiles",
+  ],
+  "operationId": "platform_behavior_profiles:list",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_behavior_profiles:update matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PATCH:http://127.0.0.1:5173/api/projects/projectId-1/behavior-profiles/profileName-1",
+  ],
+  "operationId": "platform_behavior_profiles:update",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_config:get_llm_config matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
     "http:GET:/api/projects/projectId-1/llm-config",
   ],
   "operationId": "platform_config:get_llm_config",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_config:get_model_options matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "http:GET:/api/projects/projectId-1/model-options",
+  ],
+  "operationId": "platform_config:get_model_options",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_config:get_model_selection matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "http:GET:/api/projects/projectId-1/model-selections",
+  ],
+  "operationId": "platform_config:get_model_selection",
   "outcomeKeys": [
     "data",
     "success",
@@ -940,6 +1360,19 @@ exports[`operation confidence focused evidence > platform_config:get_settings ma
     "http:GET:/api/projects/projectId-1/settings",
   ],
   "operationId": "platform_config:get_settings",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_config:set_model_selection matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "http:PUT:/api/projects/projectId-1/model-selections",
+  ],
+  "operationId": "platform_config:set_model_selection",
   "outcomeKeys": [
     "data",
     "success",
@@ -1545,6 +1978,466 @@ exports[`operation confidence focused evidence > platform_eval_sets:update match
 }
 `;
 
+exports[`operation confidence focused evidence > platform_external_agents:create matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/external-agents",
+  ],
+  "operationId": "platform_external_agents:create",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_external_agents:delete matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:DELETE:http://127.0.0.1:5173/api/projects/projectId-1/external-agents/agentId-1",
+  ],
+  "operationId": "platform_external_agents:delete",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_external_agents:get matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/external-agents/agentId-1",
+  ],
+  "operationId": "platform_external_agents:get",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_external_agents:list matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/external-agents",
+  ],
+  "operationId": "platform_external_agents:list",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_external_agents:test_connection matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/external-agents/agentId-1/test-connection",
+  ],
+  "operationId": "platform_external_agents:test_connection",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_external_agents:update matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PATCH:http://127.0.0.1:5173/api/projects/projectId-1/external-agents/agentId-1",
+  ],
+  "operationId": "platform_external_agents:update",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_feedback_templates:create matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/survey-templates",
+  ],
+  "operationId": "platform_feedback_templates:create",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_feedback_templates:delete matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:DELETE:http://127.0.0.1:5173/api/projects/projectId-1/survey-templates/templateId-1",
+  ],
+  "operationId": "platform_feedback_templates:delete",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_feedback_templates:get matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/survey-templates/templateId-1",
+  ],
+  "operationId": "platform_feedback_templates:get",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_feedback_templates:list matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/survey-templates?limit=1&cursor=cursor-1",
+  ],
+  "operationId": "platform_feedback_templates:list",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_feedback_templates:references matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/survey-templates/templateId-1/references",
+  ],
+  "operationId": "platform_feedback_templates:references",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_feedback_templates:update matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PATCH:http://127.0.0.1:5173/api/projects/projectId-1/survey-templates/templateId-1",
+  ],
+  "operationId": "platform_feedback_templates:update",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:activate_policy matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/admin/guardrail-policies?projectId=projectId-1&policyId=policyId-1&action=activate",
+  ],
+  "operationId": "platform_guardrails:activate_policy",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:create_policy matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/admin/guardrail-policies?projectId=projectId-1",
+  ],
+  "operationId": "platform_guardrails:create_policy",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:delete_policy matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:DELETE:http://127.0.0.1:5173/api/admin/guardrail-policies?projectId=projectId-1&policyId=policyId-1",
+  ],
+  "operationId": "platform_guardrails:delete_policy",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:deselect_provider matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:DELETE:http://127.0.0.1:5173/api/projects/projectId-1/guardrail-providers/providerId-1",
+  ],
+  "operationId": "platform_guardrails:deselect_provider",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:get_policy matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/admin/guardrail-policies?projectId=projectId-1&policyId=policyId-1",
+  ],
+  "operationId": "platform_guardrails:get_policy",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:list_policies matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/admin/guardrail-policies?projectId=projectId-1",
+  ],
+  "operationId": "platform_guardrails:list_policies",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:list_providers matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/guardrail-providers",
+  ],
+  "operationId": "platform_guardrails:list_providers",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:provider_impact matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/guardrail-providers/providerId-1/impact",
+  ],
+  "operationId": "platform_guardrails:provider_impact",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:select_provider matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/guardrail-providers/providerId-1/select",
+  ],
+  "operationId": "platform_guardrails:select_provider",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:update_policy matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PUT:http://127.0.0.1:5173/api/admin/guardrail-policies?projectId=projectId-1&policyId=policyId-1",
+  ],
+  "operationId": "platform_guardrails:update_policy",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_guardrails:update_scanners matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PUT:http://127.0.0.1:5173/api/projects/projectId-1/guardrail-providers/providerId-1/scanners",
+  ],
+  "operationId": "platform_guardrails:update_scanners",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_import_export:export matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
@@ -1594,6 +2487,206 @@ exports[`operation confidence focused evidence > platform_import_export:import_p
   "outcomeKeys": [
     "data",
     "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_inbox:assign matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/human-tasks/taskId-1/assign",
+  ],
+  "operationId": "platform_inbox:assign",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_inbox:claim matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/human-tasks/taskId-1/claim",
+  ],
+  "operationId": "platform_inbox:claim",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_inbox:get matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/human-tasks/taskId-1",
+  ],
+  "operationId": "platform_inbox:get",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_inbox:list matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/human-tasks?status=pending&limit=1&offset=1",
+  ],
+  "operationId": "platform_inbox:list",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_inbox:notify_again matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/human-tasks/taskId-1/notify-again",
+  ],
+  "operationId": "platform_inbox:notify_again",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_inbox:resolve matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/human-tasks/taskId-1/resolve",
+  ],
+  "operationId": "platform_inbox:resolve",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_inbox:responses matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/human-tasks/taskId-1/responses",
+  ],
+  "operationId": "platform_inbox:responses",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_insights_generator:dry_run matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/runtime/insights-generator/generate?projectId=projectId-1",
+  ],
+  "operationId": "platform_insights_generator:dry_run",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_insights_generator:info matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/runtime/insights-generator/info?projectId=projectId-1",
+  ],
+  "operationId": "platform_insights_generator:info",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_insights_generator:save matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/runtime/insights-generator/generate?projectId=projectId-1",
+  ],
+  "operationId": "platform_insights_generator:save",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
   ],
 }
 `;
@@ -1704,6 +2797,268 @@ exports[`operation confidence focused evidence > platform_integrations:update ma
     "fetch:PUT:http://127.0.0.1:5173/api/projects/projectId-1/connections/connectionId-1",
   ],
   "operationId": "platform_integrations:update",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:activity matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1",
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1/activity",
+  ],
+  "operationId": "platform_knowledge_bases:activity",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:add_text matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/indexes/indexId-1",
+    "fetch:POST:http://127.0.0.1:5173/api/search-ai/indexes/indexId-1/documents?projectId=projectId-1",
+  ],
+  "operationId": "platform_knowledge_bases:add_text",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:create matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/search-ai/knowledge-bases",
+  ],
+  "operationId": "platform_knowledge_bases:create",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:create_source matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/indexes/indexId-1",
+    "fetch:POST:http://127.0.0.1:5173/api/search-ai/indexes/indexId-1/sources",
+  ],
+  "operationId": "platform_knowledge_bases:create_source",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:delete matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1",
+    "fetch:DELETE:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1",
+  ],
+  "operationId": "platform_knowledge_bases:delete",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:delete_source matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/indexes/indexId-1",
+    "fetch:DELETE:http://127.0.0.1:5173/api/search-ai/indexes/indexId-1/sources/sourceId-1",
+  ],
+  "operationId": "platform_knowledge_bases:delete_source",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:get matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1",
+  ],
+  "operationId": "platform_knowledge_bases:get",
+  "outcomeKeys": [
+    "knowledgeBase",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:health matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1",
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1/health-summary",
+  ],
+  "operationId": "platform_knowledge_bases:health",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:list matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/knowledge-bases?projectId=projectId-1&limit=1&offset=1&search=search-1",
+  ],
+  "operationId": "platform_knowledge_bases:list",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:list_documents matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/indexes/indexId-1",
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/indexes/indexId-1/documents?limit=1&offset=1",
+  ],
+  "operationId": "platform_knowledge_bases:list_documents",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:list_sources matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/indexes/indexId-1",
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/indexes/indexId-1/sources?limit=1&offset=1",
+  ],
+  "operationId": "platform_knowledge_bases:list_sources",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:rebuild matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1",
+    "fetch:POST:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1/rebuild",
+  ],
+  "operationId": "platform_knowledge_bases:rebuild",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_knowledge_bases:update matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1",
+    "fetch:PATCH:http://127.0.0.1:5173/api/search-ai/knowledge-bases/kbId-1",
+  ],
+  "operationId": "platform_knowledge_bases:update",
   "outcomeKeys": [
     "data",
     "items",
@@ -1964,6 +3319,226 @@ exports[`operation confidence focused evidence > platform_mcp_servers:update mat
     "fetch:PUT:http://127.0.0.1:5173/api/projects/projectId-1/mcp-servers/serverId-1",
   ],
   "operationId": "platform_mcp_servers:update",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_memory:list_declarations matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/memory-declarations",
+  ],
+  "operationId": "platform_memory:list_declarations",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_omnichannel:audit matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/omnichannel/audit",
+  ],
+  "operationId": "platform_omnichannel:audit",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_omnichannel:delete_mobile matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:DELETE:http://127.0.0.1:5173/api/projects/projectId-1/omnichannel/mobile-integrations/integrationKey-1",
+  ],
+  "operationId": "platform_omnichannel:delete_mobile",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_omnichannel:get_mobile matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/omnichannel/mobile-integrations/integrationKey-1",
+  ],
+  "operationId": "platform_omnichannel:get_mobile",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_omnichannel:get_settings matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/omnichannel",
+  ],
+  "operationId": "platform_omnichannel:get_settings",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_omnichannel:health_mobile matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/omnichannel/mobile-integrations/integrationKey-1/health",
+  ],
+  "operationId": "platform_omnichannel:health_mobile",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_omnichannel:list_mobile matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/omnichannel/mobile-integrations",
+  ],
+  "operationId": "platform_omnichannel:list_mobile",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_omnichannel:put_mobile matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PUT:http://127.0.0.1:5173/api/projects/projectId-1/omnichannel/mobile-integrations/integrationKey-1",
+  ],
+  "operationId": "platform_omnichannel:put_mobile",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_omnichannel:rotate_mobile matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/omnichannel/mobile-integrations/integrationKey-1/rotate",
+  ],
+  "operationId": "platform_omnichannel:rotate_mobile",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_omnichannel:test_mobile matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/omnichannel/mobile-integrations/integrationKey-1/test",
+  ],
+  "operationId": "platform_omnichannel:test_mobile",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_omnichannel:update_settings matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PATCH:http://127.0.0.1:5173/api/projects/projectId-1/omnichannel",
+  ],
+  "operationId": "platform_omnichannel:update_settings",
   "outcomeKeys": [
     "data",
     "items",
@@ -2277,6 +3852,286 @@ exports[`operation confidence focused evidence > platform_projects:update matche
 }
 `;
 
+exports[`operation confidence focused evidence > platform_prompt_library:archive_version matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts/promptId-1/versions/versionId-1/archive",
+  ],
+  "operationId": "platform_prompt_library:archive_version",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:create matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts",
+  ],
+  "operationId": "platform_prompt_library:create",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:create_version matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts/promptId-1/versions",
+  ],
+  "operationId": "platform_prompt_library:create_version",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:delete matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:DELETE:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts/promptId-1",
+  ],
+  "operationId": "platform_prompt_library:delete",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:experiment matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/experiments/run",
+  ],
+  "operationId": "platform_prompt_library:experiment",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:get matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts/promptId-1",
+  ],
+  "operationId": "platform_prompt_library:get",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:get_version matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts/promptId-1/versions/versionId-1",
+  ],
+  "operationId": "platform_prompt_library:get_version",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:list matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts?status=active&search=search-1&tag=tag-1&tags=tags-1&limit=1&offset=1",
+  ],
+  "operationId": "platform_prompt_library:list",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:list_versions matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts/promptId-1/versions",
+  ],
+  "operationId": "platform_prompt_library:list_versions",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:promote_version matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts/promptId-1/versions/versionId-1/promote",
+  ],
+  "operationId": "platform_prompt_library:promote_version",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:references matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts/promptId-1/references",
+  ],
+  "operationId": "platform_prompt_library:references",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:test matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/test",
+  ],
+  "operationId": "platform_prompt_library:test",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:update matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PATCH:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts/promptId-1",
+  ],
+  "operationId": "platform_prompt_library:update",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_prompt_library:update_version matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PATCH:http://127.0.0.1:5173/api/projects/projectId-1/prompt-library/prompts/promptId-1/versions/versionId-1",
+  ],
+  "operationId": "platform_prompt_library:update_version",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_sdk_channels:create_channel matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
@@ -2427,7 +4282,7 @@ exports[`operation confidence focused evidence > platform_validate_package:invok
 exports[`operation confidence focused evidence > platform_versions:audit matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
-    "http:GET:/api/projects/projectId-1/agents/agentName-1/versions/version-1/audit?limit=1",
+    "http:GET:/api/projects/projectId-1/agents/agentName-1/versions/version-1/audit?limit=1&offset=1",
   ],
   "operationId": "platform_versions:audit",
   "outcomeKeys": [
@@ -2479,7 +4334,7 @@ exports[`operation confidence focused evidence > platform_versions:get matches i
 exports[`operation confidence focused evidence > platform_versions:list matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
-    "http:GET:/api/projects/projectId-1/agents/agentName-1/versions",
+    "http:GET:/api/projects/projectId-1/agents/agentName-1/versions?limit=1&offset=1",
   ],
   "operationId": "platform_versions:list",
   "outcomeKeys": [
@@ -2518,12 +4373,52 @@ exports[`operation confidence focused evidence > platform_versions:publish match
 exports[`operation confidence focused evidence > platform_versions:qualifications matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
-    "http:GET:/api/projects/projectId-1/agents/agentName-1/versions/version-1/qualifications?limit=1",
+    "http:GET:/api/projects/projectId-1/agents/agentName-1/versions/version-1/qualifications?limit=1&offset=1",
   ],
   "operationId": "platform_versions:qualifications",
   "outcomeKeys": [
     "data",
     "success",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_workflows:activate_version matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/workflows/workflowId-1/versions/version-1/activate",
+  ],
+  "operationId": "platform_workflows:activate_version",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_workflows:approve_step matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/workflows/workflowId-1/executions/executionId-1/steps/stepId-1/approve",
+  ],
+  "operationId": "platform_workflows:approve_step",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
   ],
 }
 `;
@@ -2562,12 +4457,72 @@ exports[`operation confidence focused evidence > platform_workflows:create_tool 
 }
 `;
 
+exports[`operation confidence focused evidence > platform_workflows:create_trigger matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/workflows/triggers",
+  ],
+  "operationId": "platform_workflows:create_trigger",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_workflows:deactivate_version matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/workflows/workflowId-1/versions/version-1/deactivate",
+  ],
+  "operationId": "platform_workflows:deactivate_version",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_workflows:delete matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
     "fetch:DELETE:http://127.0.0.1:5173/api/projects/projectId-1/workflows/workflowId-1",
   ],
   "operationId": "platform_workflows:delete",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_workflows:delete_trigger matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:DELETE:http://127.0.0.1:5173/api/projects/projectId-1/workflows/triggers/triggerId-1",
+  ],
+  "operationId": "platform_workflows:delete_trigger",
   "outcomeKeys": [
     "data",
     "items",
@@ -2602,12 +4557,52 @@ exports[`operation confidence focused evidence > platform_workflows:execute matc
 }
 `;
 
+exports[`operation confidence focused evidence > platform_workflows:fire_trigger matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/workflows/triggers/triggerId-1/fire",
+  ],
+  "operationId": "platform_workflows:fire_trigger",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_workflows:get matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
     "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/workflows/workflowId-1",
   ],
   "operationId": "platform_workflows:get",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_workflows:get_execution matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/workflows/workflowId-1/executions/executionId-1",
+  ],
+  "operationId": "platform_workflows:get_execution",
   "outcomeKeys": [
     "data",
     "items",
@@ -2642,6 +4637,86 @@ exports[`operation confidence focused evidence > platform_workflows:list matches
 }
 `;
 
+exports[`operation confidence focused evidence > platform_workflows:list_executions matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/workflows/workflowId-1/executions?limit=1&offset=1",
+  ],
+  "operationId": "platform_workflows:list_executions",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_workflows:list_human_tasks matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/human-tasks?status=taskStatus-1",
+  ],
+  "operationId": "platform_workflows:list_human_tasks",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_workflows:list_triggers matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/workflows/triggers?workflowId=workflowId-1",
+  ],
+  "operationId": "platform_workflows:list_triggers",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_workflows:list_versions matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/workflows/workflowId-1/versions",
+  ],
+  "operationId": "platform_workflows:list_versions",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_workflows:publish matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
@@ -2662,12 +4737,73 @@ exports[`operation confidence focused evidence > platform_workflows:publish matc
 }
 `;
 
+exports[`operation confidence focused evidence > platform_workflows:resolve_human_task matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/human-tasks/taskId-1/claim",
+    "fetch:POST:http://127.0.0.1:5173/api/projects/projectId-1/human-tasks/taskId-1/resolve",
+  ],
+  "operationId": "platform_workflows:resolve_human_task",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_workflows:update matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [
     "fetch:PATCH:http://127.0.0.1:5173/api/projects/projectId-1/workflows/workflowId-1",
   ],
   "operationId": "platform_workflows:update",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_workflows:update_trigger matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PUT:http://127.0.0.1:5173/api/projects/projectId-1/workflows/triggers/triggerId-1",
+  ],
+  "operationId": "platform_workflows:update_trigger",
+  "outcomeKeys": [
+    "data",
+    "items",
+    "preview",
+    "previewDigest",
+    "project",
+    "projects",
+    "success",
+    "tenants",
+    "workspaces",
+  ],
+}
+`;
+
+exports[`operation confidence focused evidence > platform_workflows:webhook_urls matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:GET:http://127.0.0.1:5173/api/projects/projectId-1/workflows/workflowId-1/webhook-urls",
+  ],
+  "operationId": "platform_workflows:webhook_urls",
   "outcomeKeys": [
     "data",
     "items",

@@ -8,7 +8,11 @@ import type { AgentsResponse, AgentDetails } from '../types.js';
 import { DEFAULT_HTTP_URL } from '../constants.js';
 import { fetchWithTimeout, FetchError, type FetchErrorCode } from '../utils/fetch.js';
 import { classifyFetchError } from '../utils/fetch.js';
-import { readBoundedResponseJson, ResponseSizeLimitError } from '../utils/bounded-response.js';
+import {
+  readBoundedResponseJson,
+  readBoundedResponseText,
+  ResponseSizeLimitError,
+} from '../utils/bounded-response.js';
 import { sanitizeResponseBounded } from '../utils/sanitize.js';
 
 /**
@@ -17,11 +21,227 @@ import { sanitizeResponseBounded } from '../utils/sanitize.js';
  * short on hosted environments (observed "Request timed out" on staging).
  */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const MAX_AGENT_LIST_RESPONSE_BYTES = 1_024 * 1_024;
+const MAX_HTTP_ERROR_RESPONSE_BYTES = 512 * 1_024;
+const MAX_HTTP_ERROR_TEXT_CHARS = 16_000;
 
-async function describeErrorResponse(response: Response): Promise<string> {
+interface HttpErrorBodyDetails {
+  body: unknown;
+  hasBody: boolean;
+  code?: string;
+  fields?: unknown;
+  details?: unknown;
+  upstreamMessage?: string;
+  requestId?: string;
+  correlationId?: string;
+  traceId?: string;
+}
+
+export interface HttpResponseErrorOptions extends HttpErrorBodyDetails {
+  method: string;
+  path: string;
+  status: number;
+  statusText: string;
+  message?: string;
+}
+
+/**
+ * A sanitized non-2xx Runtime response.
+ *
+ * The message keeps the historical status/body text for existing callers. The
+ * additional fields let MCP tools and embedders inspect the same safe response
+ * without reparsing an error string or exposing the raw upstream body.
+ */
+export class HttpResponseError extends Error {
+  readonly method: string;
+  readonly path: string;
+  readonly status: number;
+  readonly statusText: string;
+  readonly body: unknown;
+  readonly hasBody: boolean;
+  readonly code?: string;
+  readonly fields?: unknown;
+  readonly details?: unknown;
+  readonly upstreamMessage?: string;
+  readonly requestId?: string;
+  readonly correlationId?: string;
+  readonly traceId?: string;
+
+  constructor(options: HttpResponseErrorOptions) {
+    const bodyDetail = options.hasBody ? `: ${serializeSafeBody(options.body)}` : '';
+    const baseMessage =
+      options.message ??
+      `${options.method} ${options.path} failed: ${options.status} ${options.statusText}`;
+    super(`${baseMessage}${bodyDetail}`);
+    this.name = 'HttpResponseError';
+    this.method = options.method;
+    this.path = options.path;
+    this.status = options.status;
+    this.statusText = options.statusText;
+    this.body = options.body;
+    this.hasBody = options.hasBody;
+    if (options.code !== undefined) this.code = options.code;
+    if (options.fields !== undefined) this.fields = options.fields;
+    if (options.details !== undefined) this.details = options.details;
+    if (options.upstreamMessage !== undefined) this.upstreamMessage = options.upstreamMessage;
+    if (options.requestId !== undefined) this.requestId = options.requestId;
+    if (options.correlationId !== undefined) this.correlationId = options.correlationId;
+    if (options.traceId !== undefined) this.traceId = options.traceId;
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function readString(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.trim().length === 0) return undefined;
+  return value.trim();
+}
+
+function firstString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    const stringValue = readString(value);
+    if (stringValue !== undefined) return stringValue;
+  }
+  return undefined;
+}
+
+function firstDefined(...values: unknown[]): unknown {
+  return values.find((value) => value !== undefined);
+}
+
+function sanitizeErrorBody(value: unknown): unknown {
   try {
-    const text = await response.text();
-    if (!text) return '';
+    return sanitizeResponseBounded(value);
+  } catch {
+    if (typeof value === 'string') {
+      const truncated = value.slice(0, MAX_HTTP_ERROR_TEXT_CHARS);
+      try {
+        const sanitized = sanitizeResponseBounded(truncated);
+        return value.length > truncated.length ? `${sanitized}…` : sanitized;
+      } catch {
+        return '[REDACTED]';
+      }
+    }
+    return '[REDACTED]';
+  }
+}
+
+function serializeSafeBody(value: unknown): string {
+  try {
+    const serialized = JSON.stringify(value);
+    return serialized === undefined ? '[UNAVAILABLE]' : serialized;
+  } catch {
+    return '"[UNAVAILABLE]"';
+  }
+}
+
+function responseHeader(response: Response, names: readonly string[]): string | undefined {
+  for (const name of names) {
+    try {
+      const value = response.headers?.get(name);
+      const safeValue = readString(value);
+      if (safeValue !== undefined) return readString(sanitizeErrorBody(safeValue));
+    } catch {
+      // Some test transports expose only the subset of Response used by the request.
+    }
+  }
+  return undefined;
+}
+
+function errorBodyDetails(
+  body: unknown,
+  response: Response,
+  hasBody: boolean,
+): HttpErrorBodyDetails {
+  const root = asRecord(body);
+  const nested = asRecord(root?.error);
+  const firstError = Array.isArray(root?.errors) ? asRecord(root.errors[0]) : undefined;
+  const metadata = asRecord(root?.metadata) ?? asRecord(root?.meta);
+  const nestedMetadata = asRecord(nested?.metadata) ?? asRecord(nested?.meta);
+
+  const code = firstString(
+    nested?.code,
+    firstError?.code,
+    root?.code,
+    root?.errorCode,
+    root?.error_code,
+  );
+  const fields = firstDefined(
+    nested?.fields,
+    nested?.fieldErrors,
+    firstError?.fields,
+    root?.fields,
+    root?.fieldErrors,
+  );
+  const details = firstDefined(nested?.details, firstError?.details, root?.details);
+  const upstreamMessage = firstString(
+    nested?.message,
+    firstError?.message,
+    firstError?.msg,
+    root?.message,
+    typeof root?.error === 'string' ? root.error : undefined,
+  );
+  const requestId =
+    responseHeader(response, ['x-request-id', 'request-id']) ??
+    firstString(
+      root?.requestId,
+      root?.request_id,
+      nested?.requestId,
+      nested?.request_id,
+      metadata?.requestId,
+      metadata?.request_id,
+      nestedMetadata?.requestId,
+      nestedMetadata?.request_id,
+    );
+  const correlationId =
+    responseHeader(response, ['x-correlation-id', 'correlation-id']) ??
+    firstString(
+      root?.correlationId,
+      root?.correlation_id,
+      nested?.correlationId,
+      nested?.correlation_id,
+      metadata?.correlationId,
+      metadata?.correlation_id,
+      nestedMetadata?.correlationId,
+      nestedMetadata?.correlation_id,
+    );
+  const traceId =
+    responseHeader(response, ['x-trace-id', 'trace-id']) ??
+    firstString(
+      root?.traceId,
+      root?.trace_id,
+      nested?.traceId,
+      nested?.trace_id,
+      metadata?.traceId,
+      metadata?.trace_id,
+      nestedMetadata?.traceId,
+      nestedMetadata?.trace_id,
+    );
+
+  return {
+    body,
+    hasBody,
+    ...(code ? { code } : {}),
+    ...(fields !== undefined ? { fields } : {}),
+    ...(details !== undefined ? { details } : {}),
+    ...(upstreamMessage ? { upstreamMessage } : {}),
+    ...(requestId ? { requestId } : {}),
+    ...(correlationId ? { correlationId } : {}),
+    ...(traceId ? { traceId } : {}),
+  };
+}
+
+async function readErrorResponse(response: Response): Promise<HttpErrorBodyDetails> {
+  try {
+    const text =
+      response.body === undefined
+        ? await response.text()
+        : await readBoundedResponseText(response, MAX_HTTP_ERROR_RESPONSE_BYTES);
+    if (!text) return { body: null, hasBody: false };
 
     let body: unknown = text;
     try {
@@ -30,10 +250,23 @@ async function describeErrorResponse(response: Response): Promise<string> {
       // Preserve non-JSON error details after text sanitization.
     }
 
-    return `: ${JSON.stringify(sanitizeResponseBounded(body))}`;
+    const safeBody = sanitizeErrorBody(body);
+    return errorBodyDetails(safeBody, response, true);
   } catch {
-    return '';
+    return { body: null, hasBody: false };
   }
+}
+
+async function createHttpResponseError(
+  response: Response,
+  options: Pick<HttpResponseErrorOptions, 'method' | 'path' | 'message'>,
+): Promise<HttpResponseError> {
+  return new HttpResponseError({
+    ...options,
+    status: response.status,
+    statusText: response.statusText,
+    ...(await readErrorResponse(response)),
+  });
 }
 
 export interface HealthCheckResult {
@@ -104,16 +337,32 @@ export class HttpClient {
   }
 
   /**
-   * List all available agents
+   * List available agents. The legacy no-options call preserves its existing
+   * request shape; MCP discovery supplies bounded options explicitly.
    */
-  async listAgents(): Promise<AgentsResponse> {
-    const response = await fetchWithTimeout(`${this.baseUrl}/api/agents`, {
+  async listAgents(options?: {
+    limit: number;
+    offset: number;
+    projectId?: string;
+  }): Promise<AgentsResponse> {
+    const query = options
+      ? `?limit=${encodeURIComponent(String(options.limit))}&offset=${encodeURIComponent(String(options.offset))}${options.projectId ? `&projectId=${encodeURIComponent(options.projectId)}` : ''}`
+      : '';
+    const response = await fetchWithTimeout(`${this.baseUrl}/api/agents${query}`, {
       headers: this.getHeaders(),
     });
     if (!response.ok) {
-      throw new Error(`Failed to list agents: ${response.statusText}`);
+      throw await createHttpResponseError(response, {
+        method: 'GET',
+        path: `/api/agents${query}`,
+        message: `Failed to list agents: ${response.statusText}`,
+      });
     }
-    return response.json() as Promise<AgentsResponse>;
+    if (!options || !response.body) {
+      return response.json() as Promise<AgentsResponse>;
+    }
+    const body = await readBoundedResponseJson(response, MAX_AGENT_LIST_RESPONSE_BYTES);
+    return body as AgentsResponse;
   }
 
   /**
@@ -128,7 +377,11 @@ export class HttpClient {
       return null;
     }
     if (!response.ok) {
-      throw new Error(`Failed to get agent: ${response.statusText}`);
+      throw await createHttpResponseError(response, {
+        method: 'GET',
+        path: `/api/agents/${safeName}`,
+        message: `Failed to get agent: ${response.statusText}`,
+      });
     }
     const data = (await response.json()) as { success: boolean; agent: AgentDetails };
     return data.agent;
@@ -189,8 +442,10 @@ export class HttpClient {
       DEFAULT_REQUEST_TIMEOUT_MS,
     );
     if (!response.ok) {
-      const details = await describeErrorResponse(response);
-      throw new Error(`GET ${path} failed: ${response.status} ${response.statusText}${details}`);
+      throw await createHttpResponseError(response, {
+        method: 'GET',
+        path,
+      });
     }
     return response.json() as Promise<T>;
   }
@@ -248,8 +503,10 @@ export class HttpClient {
       DEFAULT_REQUEST_TIMEOUT_MS,
     );
     if (!response.ok) {
-      const details = await describeErrorResponse(response);
-      throw new Error(`POST ${path} failed: ${response.status} ${response.statusText}${details}`);
+      throw await createHttpResponseError(response, {
+        method: 'POST',
+        path,
+      });
     }
     return response.json() as Promise<T>;
   }
@@ -270,8 +527,10 @@ export class HttpClient {
       DEFAULT_REQUEST_TIMEOUT_MS,
     );
     if (!response.ok) {
-      const details = await describeErrorResponse(response);
-      throw new Error(`PUT ${path} failed: ${response.status} ${response.statusText}${details}`);
+      throw await createHttpResponseError(response, {
+        method: 'PUT',
+        path,
+      });
     }
     return response.json() as Promise<T>;
   }
@@ -292,8 +551,10 @@ export class HttpClient {
       DEFAULT_REQUEST_TIMEOUT_MS,
     );
     if (!response.ok) {
-      const details = await describeErrorResponse(response);
-      throw new Error(`DELETE ${path} failed: ${response.status} ${response.statusText}${details}`);
+      throw await createHttpResponseError(response, {
+        method: 'DELETE',
+        path,
+      });
     }
     const contentLength = response.headers.get('content-length');
     if (response.status === 204 || contentLength === '0') {

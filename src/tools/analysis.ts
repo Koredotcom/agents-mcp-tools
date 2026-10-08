@@ -8,6 +8,12 @@ import { z } from 'zod';
 import type { DebugContext } from './index.js';
 import type { TraceEventWithId, AgentState } from '../types.js';
 import { analyzeOrchestrationFailures } from './analysis-rules.js';
+import {
+  makeEvidenceMetadata,
+  makeRuntimeEvidenceMetadata,
+  makeRuntimeFailureEvidence,
+  readRuntimeBounded,
+} from './historical-runtime.js';
 
 // =============================================================================
 // SCHEMA
@@ -18,9 +24,33 @@ export const analyzeSessionSchema = z.object({
     .string()
     .optional()
     .describe('Session ID to analyze (uses active session if not specified)'),
+  projectId: z.string().optional().describe('Project ID for a historical Runtime-backed analysis'),
+  source: z
+    .enum(['live', 'historical'])
+    .optional()
+    .default('live')
+    .describe(
+      'Evidence source. live uses local buffers; historical uses persisted Runtime traces.',
+    ),
+  depth: z
+    .enum(['quick', 'standard', 'deep'])
+    .optional()
+    .describe(
+      'Reserved analysis depth; Runtime historical analysis currently uses standard rules.',
+    ),
 });
 
-type AnalyzeSessionArgs = z.infer<typeof analyzeSessionSchema>;
+/** Frozen pre-source-mode schema published by legacy-v1. */
+export const legacyAnalyzeSessionSchema = z.object({
+  sessionId: z
+    .string()
+    .optional()
+    .describe('Session ID to analyze (uses active session if not specified)'),
+});
+
+// Handlers receive pre-parse MCP input.  `z.infer` describes the post-parse
+// output and makes defaulted fields look required to callers/tests.
+type AnalyzeSessionArgs = z.input<typeof analyzeSessionSchema>;
 
 // =============================================================================
 // TYPES
@@ -57,6 +87,11 @@ export interface AnalysisResult {
 // =============================================================================
 
 export async function analyzeSession(args: AnalyzeSessionArgs, ctx: DebugContext): Promise<string> {
+  const source = args.source ?? 'live';
+  if (source === 'historical') {
+    return analyzeHistoricalSession(args, ctx);
+  }
+
   const sessionId = args.sessionId || ctx.sessionStore.getActiveSessionId();
 
   if (!sessionId) {
@@ -97,6 +132,87 @@ export async function analyzeSession(args: AnalyzeSessionArgs, ctx: DebugContext
     null,
     2,
   );
+}
+
+async function analyzeHistoricalSession(
+  args: AnalyzeSessionArgs,
+  ctx: DebugContext,
+): Promise<string> {
+  const sessionId = args.sessionId;
+  if (!sessionId || !args.projectId) {
+    return JSON.stringify({
+      success: false,
+      source: 'historical',
+      error: 'projectId and sessionId are required for historical analysis.',
+      evidence: makeEvidenceMetadata({
+        source: 'runtime.analysis',
+        completeness: 'unavailable',
+        errors: [
+          {
+            source: 'mcp-debug',
+            code: 'HISTORICAL_TARGET_REQUIRED',
+            message: 'A projectId and sessionId are required for historical analysis.',
+          },
+        ],
+      }),
+    });
+  }
+
+  const result = await readRuntimeBounded(
+    ctx,
+    `/api/projects/${encodeURIComponent(args.projectId)}/sessions/${encodeURIComponent(sessionId)}/analysis`,
+  );
+  if (!result.success) {
+    const evidence = makeRuntimeFailureEvidence(result, 'runtime.analysis');
+    return JSON.stringify({
+      ...result,
+      source: 'historical',
+      sessionId,
+      ...(evidence ? { evidence } : {}),
+    });
+  }
+
+  const analysis = result.body.analysis;
+  if (!isRecord(analysis)) {
+    const failure = {
+      success: false,
+      source: 'historical',
+      sessionId,
+      error: 'Runtime returned a malformed historical analysis response.',
+      evidence: makeEvidenceMetadata({
+        source: 'runtime.analysis',
+        completeness: 'unavailable',
+        errors: [
+          {
+            source: 'runtime.analysis',
+            code: 'MALFORMED_RESPONSE',
+            message: 'Runtime did not return an analysis object.',
+          },
+        ],
+      }),
+    };
+    return JSON.stringify(failure);
+  }
+
+  const summary = isRecord(analysis.summary) ? analysis.summary : undefined;
+  const evidence = makeRuntimeEvidenceMetadata({
+    body: result.body,
+    fallbackSource: 'runtime.analysis',
+    ...(typeof summary?.totalEvents === 'number' ? { eventCount: summary.totalEvents } : {}),
+  });
+
+  return JSON.stringify({
+    success: true,
+    source: 'historical',
+    sessionId,
+    agentName: 'unknown',
+    analysis,
+    evidence,
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 // =============================================================================

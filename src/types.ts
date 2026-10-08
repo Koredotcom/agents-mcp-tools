@@ -129,6 +129,7 @@ type ExtractionTraceEventType =
   | 'multi_intent_queue_seeded'
   | 'multi_intent_queue_accepted'
   | 'multi_intent_queue_declined'
+  | 'multi_intent_queue_retired'
   | 'multi_intent_queue_surfaced'
   | 'multi_intent_disambiguate_requested'
   | 'multi_intent_disambiguate_choice'
@@ -196,6 +197,9 @@ type VoiceTraceEventType =
   | 'voice_external_api'
   | 'voice_barge_in'
   | 'voice_silence_detected'
+  | 'voice_dead_air'
+  | 'voice_filler_playback'
+  | 'voice_playback_watchdog'
   | 'voice_realtime_turn_start'
   | 'voice_realtime_turn_end'
   | 'voice_realtime_tool_call'
@@ -382,10 +386,21 @@ export type ConstructAction =
 // WEBSOCKET MESSAGES
 // =============================================================================
 
+export interface LoadAgentOptions {
+  deploymentId?: string;
+  environment?: string;
+  versionId?: string;
+  initialMessage?: string;
+  callerData?: Record<string, unknown>;
+  interactionContext?: unknown;
+}
+
 export type ClientMessage =
-  | { type: 'load_agent'; agentPath: string; projectId: string }
-  | { type: 'send_message'; sessionId: string; text: string }
+  | ({ type: 'load_agent'; agentPath: string; projectId: string } & LoadAgentOptions)
+  | { type: 'send_message'; sessionId: string; text: string; messageId?: string }
   | { type: 'run_test'; sessionId: string; testId: string }
+  /** Reattach this socket to an existing Runtime session (ABLP-4438). */
+  | { type: 'resume_session'; sessionId: string }
   | { type: 'get_state'; sessionId: string }
   // Trace subscription (for external observers)
   | { type: 'subscribe_session'; sessionId: string }
@@ -393,11 +408,29 @@ export type ClientMessage =
   | { type: 'list_sessions' };
 
 export type ServerMessage =
+  /**
+   * Another client took ownership of this session; the socket closes with code
+   * 4000 immediately after (ABLP-4438).
+   */
+  | { type: 'session_replaced'; sessionId: string; reason: string; reasonCode: 'superseded' }
   | { type: 'agent_loaded'; sessionId: string; agent: AgentDetails }
   | { type: 'agent_load_error'; error: string }
-  | { type: 'response_start'; sessionId: string; messageId: string }
+  | {
+      type: 'response_start';
+      sessionId: string;
+      messageId: string;
+      /** Caller's own request id, echoed by Runtime (ABLP-4438). */
+      requestMessageId?: string;
+    }
   | { type: 'response_chunk'; sessionId: string; messageId: string; chunk: string }
-  | { type: 'response_end'; sessionId: string; messageId: string; fullText: string }
+  | {
+      type: 'response_end';
+      sessionId: string;
+      messageId: string;
+      fullText: string;
+      /** Caller's own request id, echoed by Runtime (ABLP-4438). */
+      requestMessageId?: string;
+    }
   | { type: 'trace_event'; sessionId: string; event: TraceEventWithId }
   | { type: 'state_update'; sessionId: string; state: AgentState; updates: Partial<AgentState> }
   | { type: 'action_taken'; sessionId: string; action: ConstructAction }
@@ -409,19 +442,63 @@ export type ServerMessage =
   | { type: 'unsubscribed'; sessionId: string }
   | { type: 'session_list'; sessions: SessionInfo[] }
   | { type: 'session_ended'; sessionId: string }
-  | { type: 'session_expired'; sessionId: string; reason: string };
+  | { type: 'session_expired'; sessionId: string; reason: string }
+  /**
+   * Runtime reattached this socket to an existing session. `sessionId` may
+   * differ from the one requested when Runtime rebuilt the session from the
+   * database (ABLP-4438).
+   */
+  | {
+      type: 'session_resumed';
+      sessionId: string;
+      state?: unknown;
+      conversationHistory?: unknown[];
+      agent?: AgentDetails;
+    };
 
 // =============================================================================
 // SESSION
 // =============================================================================
 
+/** Why a session's dedicated transport was released. */
+export type TransportReleaseReason =
+  | 'disconnected'
+  /** Runtime handed this session to another client and closed our socket. */
+  | 'superseded'
+  | 'idle_ttl'
+  | 'capacity'
+  | 'discarded'
+  | 'context_reset';
+
+/**
+ * Recorded when a session keeps its identity but loses its socket. Runtime
+ * still owns the session, so this is a recoverable condition and must not be
+ * reported as a missing session.
+ */
+export interface TransportRelease {
+  at: Date;
+  reason: TransportReleaseReason;
+  close?: { code: number; reason: string; initiatedLocally: boolean };
+}
+
+/**
+ * How this debugger came to know a session. `observed` sessions belong to
+ * another client — debug_session subscribes to a live Studio conversation — so
+ * they must never be reattached onto our own socket (ABLP-4438).
+ */
+export type DebugSessionOrigin = 'loaded' | 'observed';
+
 export interface DebugSession {
   id: string;
   agentId: string;
+  /** Defaults to `loaded`; only a subscription records `observed`. */
+  origin: DebugSessionOrigin;
   agentDetails?: AgentDetails;
   state?: AgentState;
   createdAt: Date;
   lastActivityAt: Date;
+  /** Present while the session is known but has no dedicated transport. */
+  transportRelease?: TransportRelease;
 }
 
 export interface SessionInfo {
@@ -467,8 +544,12 @@ export interface TraceSearchFilter {
 export interface AgentsResponse {
   success: boolean;
   total: number;
-  domains: string[];
-  agents: Record<string, AgentInfo[]>;
+  domains?: string[];
+  agents: AgentInfo[] | Record<string, AgentInfo[]>;
+  offset?: number;
+  limit?: number;
+  hasMore?: boolean;
+  nextOffset?: number | null;
 }
 
 // =============================================================================
@@ -494,6 +575,8 @@ export interface HistoryListArgs {
   projectId: string;
   limit?: number;
   offset?: number;
+  cursor?: string;
+  snapshot?: string;
   status?: string[];
   channel?: string[];
   agentName?: string[];
@@ -505,6 +588,12 @@ export interface HistoryListArgs {
   from?: string;
   to?: string;
   range?: string;
+  hasError?: boolean;
+  failureCode?: string;
+  turnId?: string;
+  requestId?: string;
+  traceId?: string;
+  stable?: boolean;
   sortBy?: HistoryListSortField;
   sortDir?: 'asc' | 'desc';
 }
@@ -518,6 +607,11 @@ export interface HistoryGetArgs {
   types?: string[];
   eventType?: string;
   spanId?: string;
+  hasError?: boolean;
+  failureCode?: string;
+  turnId?: string;
+  requestId?: string;
+  traceId?: string;
 }
 
 export type HistoryArgs = HistoryListArgs | HistoryGetArgs;
@@ -529,6 +623,31 @@ export interface HistoryDiagnostic extends HistoryRecord {
   message: string;
 }
 
+/**
+ * Common evidence contract for any diagnostic read. `complete` means the
+ * requested source answered successfully, not that the session contained an
+ * event; an empty result is therefore distinguishable from an unavailable
+ * store. The contract is additive so older clients can continue reading the
+ * existing response fields.
+ */
+export type EvidenceCompleteness = 'complete' | 'partial' | 'unavailable' | 'redacted' | 'expired';
+
+export interface EvidenceMetadata extends HistoryRecord {
+  source: string;
+  completeness: EvidenceCompleteness;
+  /** Alias used by the cross-surface evidence contract. */
+  state?: EvidenceCompleteness;
+  asOf?: string;
+  retention?: Record<string, unknown>;
+  sourceChain?: string[];
+  availableCount?: number;
+  returnedCount?: number;
+  isTruncated?: boolean;
+  oldestAvailableAt?: string;
+  warnings?: HistoryDiagnostic[];
+  errors?: HistoryDiagnostic[];
+}
+
 export interface HistoryTraceMeta extends HistoryRecord {
   source: string;
   event_count: number;
@@ -538,6 +657,7 @@ export interface HistoryTraceMeta extends HistoryRecord {
   source_chain: string[];
   warnings?: HistoryDiagnostic[];
   errors?: HistoryDiagnostic[];
+  evidence?: EvidenceMetadata;
 }
 
 export interface HistoryListResponse extends HistoryRecord {
@@ -546,6 +666,11 @@ export interface HistoryListResponse extends HistoryRecord {
   offset: number;
   limit: number;
   sessions: HistoryRecord[];
+  _meta?: {
+    evidence: EvidenceMetadata;
+    nextCursor?: string;
+    snapshot?: string;
+  };
 }
 
 export interface HistoryGetResponse extends HistoryRecord {

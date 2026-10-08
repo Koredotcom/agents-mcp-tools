@@ -154,7 +154,9 @@ async function subscribeSession(sessionId: string, ctx: DebugContext): Promise<s
         eventCount = count;
 
         // Set up the session in the session store for tracking
-        ctx.sessionStore.createSession(sessionId, 'subscribed');
+        // Observed, not owned: this session belongs to whichever client is
+        // actually driving it, so it must never be reattached onto our socket.
+        ctx.sessionStore.createSession(sessionId, 'subscribed', undefined, 'observed');
         ctx.sessionStore.setActiveSession(sessionId);
 
         resolve(

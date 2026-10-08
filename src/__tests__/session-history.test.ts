@@ -85,10 +85,6 @@ describe('session history schemas', () => {
       'current-only list boolean',
     ],
     [
-      { action: 'get', projectId: 'p', sessionId: 's', hasError: true },
-      'current-only trace boolean',
-    ],
-    [
       { action: 'get', projectId: 'p', sessionId: 's', search: 'current-only' },
       'current-only search',
     ],
@@ -110,6 +106,28 @@ describe('session history schemas', () => {
         }),
       ).toMatchObject({ sortBy });
     }
+  });
+
+  it('accepts stable pagination and correlation/error filters', () => {
+    expect(
+      sessionHistorySchema.parse({
+        action: 'get',
+        projectId: 'p',
+        sessionId: 's',
+        cursor: 'cursor-1',
+        snapshot: '2026-09-15T00:00:00.000Z',
+        hasError: true,
+        failureCode: 'MODEL_TIMEOUT',
+        turnId: 'turn-1',
+        requestId: 'request-1',
+        traceId: 'trace-1',
+      }),
+    ).toMatchObject({
+      cursor: 'cursor-1',
+      snapshot: '2026-09-15T00:00:00.000Z',
+      hasError: true,
+      failureCode: 'MODEL_TIMEOUT',
+    });
   });
 });
 
@@ -177,6 +195,34 @@ describe('session history paths', () => {
       spanId: 'span/1',
     });
   });
+
+  it('carries stable snapshot cursors and durable correlation filters', () => {
+    const args = sessionHistorySchema.parse({
+      action: 'get',
+      projectId: 'project',
+      sessionId: 'session',
+      cursor: 'cursor-1',
+      snapshot: '2026-09-15T00:00:00.000Z',
+      hasError: true,
+      failureCode: 'MODEL_TIMEOUT',
+      turnId: 'turn-1',
+      requestId: 'request-1',
+      traceId: 'trace-1',
+    });
+    const url = new URL(buildSessionHistoryPath(args), 'http://runtime.test');
+
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      limit: '50',
+      offset: '0',
+      cursor: 'cursor-1',
+      snapshot: '2026-09-15T00:00:00.000Z',
+      hasError: 'true',
+      failureCode: 'MODEL_TIMEOUT',
+      turnId: 'turn-1',
+      requestId: 'request-1',
+      traceId: 'trace-1',
+    });
+  });
 });
 
 describe('session history handler', () => {
@@ -198,6 +244,12 @@ describe('session history handler', () => {
           offset: 0,
           limit: 50,
           sessions,
+          _meta: {
+            evidence: expect.objectContaining({
+              source: 'runtime.sessions',
+              completeness: 'complete',
+            }),
+          },
         });
         expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
         expect(snapshotStores(fixture)).toEqual(before);

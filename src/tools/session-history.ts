@@ -7,6 +7,7 @@ import type {
   HistoryGetResponse,
   HistoryListResponse,
   HistoryToolResult,
+  EvidenceMetadata,
 } from '../types.js';
 import { ResponseSizeLimitError } from '../utils/bounded-response.js';
 import { FetchError } from '../utils/fetch.js';
@@ -37,6 +38,8 @@ const boundedFilterList = z
 const pagination = {
   limit: z.number().int().min(1).max(HISTORY_PAGE_MAX).default(50),
   offset: z.number().int().min(0).default(0),
+  cursor: z.string().trim().min(1).max(HISTORY_ID_MAX_CHARS).optional(),
+  snapshot: z.string().trim().min(1).max(64).optional(),
 };
 const isoTimestamp = z
   .string()
@@ -77,6 +80,8 @@ const historyArraySchema: JsonSchema = {
 const historyPaginationSchema = {
   limit: { type: 'integer', minimum: 1, maximum: HISTORY_PAGE_MAX, default: 50 },
   offset: { type: 'integer', minimum: 0, default: 0 },
+  cursor: historyStringSchema(HISTORY_ID_MAX_CHARS),
+  snapshot: { type: 'string', minLength: 1, maxLength: 64, format: 'date-time' },
 };
 
 /** Exact MCP discovery contract; the generic Zod converter intentionally remains unchanged. */
@@ -97,6 +102,11 @@ export const SESSION_HISTORY_INPUT_SCHEMA: JsonSchema = {
         environment: historyArraySchema,
         disposition: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
         outcome: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
+        hasError: { type: 'boolean' },
+        failureCode: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
+        turnId: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
+        requestId: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
+        traceId: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
         q: historyStringSchema(HISTORY_LIST_SEARCH_MAX_CHARS),
         mine: { type: 'boolean' },
         from: { type: 'string', minLength: 1, maxLength: 64, format: 'date-time' },
@@ -108,6 +118,7 @@ export const SESSION_HISTORY_INPUT_SCHEMA: JsonSchema = {
         },
         sortBy: { type: 'string', enum: [...historyListSortFields], default: 'lastActivityAt' },
         sortDir: { type: 'string', enum: ['asc', 'desc'], default: 'desc' },
+        stable: { type: 'boolean', default: false },
       },
     },
     {
@@ -122,6 +133,11 @@ export const SESSION_HISTORY_INPUT_SCHEMA: JsonSchema = {
         types: historyArraySchema,
         eventType: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
         spanId: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
+        hasError: { type: 'boolean' },
+        failureCode: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
+        turnId: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
+        requestId: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
+        traceId: historyStringSchema(HISTORY_FILTER_MAX_CHARS),
       },
     },
   ],
@@ -145,6 +161,11 @@ export const historyListSchema = z
     environment: boundedFilterList.optional(),
     disposition: boundedFilter.optional(),
     outcome: boundedFilter.optional(),
+    hasError: z.boolean().optional(),
+    failureCode: boundedFilter.optional(),
+    turnId: boundedFilter.optional(),
+    requestId: boundedFilter.optional(),
+    traceId: boundedFilter.optional(),
     q: z.string().trim().min(1).max(HISTORY_LIST_SEARCH_MAX_CHARS).optional(),
     mine: z.boolean().optional(),
     from: isoTimestamp.optional(),
@@ -156,6 +177,7 @@ export const historyListSchema = z
       .optional(),
     sortBy: z.enum(historyListSortFields).default('lastActivityAt'),
     sortDir: z.enum(['asc', 'desc']).default('desc'),
+    stable: z.boolean().optional().default(false),
   })
   .strict();
 
@@ -168,6 +190,11 @@ export const historyGetSchema = z
     types: boundedFilterList.optional(),
     eventType: boundedFilter.optional(),
     spanId: boundedFilter.optional(),
+    hasError: z.boolean().optional(),
+    failureCode: boundedFilter.optional(),
+    turnId: boundedFilter.optional(),
+    requestId: boundedFilter.optional(),
+    traceId: boundedFilter.optional(),
   })
   .strict();
 
@@ -189,7 +216,67 @@ export const sessionHistorySchema = z
     }
   });
 
-type ParsedHistoryArgs = z.infer<typeof sessionHistorySchema>;
+/** Frozen legacy-v1 history schema: no cursor, snapshot, or failure filters. */
+export const legacySessionHistorySchema = z
+  .discriminatedUnion('action', [
+    historyListSchema.omit({
+      cursor: true,
+      snapshot: true,
+      hasError: true,
+      failureCode: true,
+      turnId: true,
+      requestId: true,
+      traceId: true,
+      stable: true,
+    }),
+    historyGetSchema.omit({
+      cursor: true,
+      snapshot: true,
+      hasError: true,
+      failureCode: true,
+      turnId: true,
+      requestId: true,
+      traceId: true,
+    }),
+  ])
+  .superRefine((args, context) => {
+    if (
+      args.action === 'list' &&
+      !args.range &&
+      args.from &&
+      args.to &&
+      Date.parse(args.from) > Date.parse(args.to)
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['from'],
+        message: 'from must be before or equal to to',
+      });
+    }
+  });
+
+export const LEGACY_SESSION_HISTORY_INPUT_SCHEMA: JsonSchema = (() => {
+  const schema = JSON.parse(JSON.stringify(SESSION_HISTORY_INPUT_SCHEMA)) as JsonSchema & {
+    oneOf: Array<{ properties?: Record<string, unknown> }>;
+  };
+  for (const variant of schema.oneOf) {
+    for (const field of [
+      'cursor',
+      'snapshot',
+      'hasError',
+      'failureCode',
+      'turnId',
+      'requestId',
+      'traceId',
+      'stable',
+    ]) {
+      delete variant.properties?.[field];
+    }
+  }
+  return schema;
+})();
+
+type ParsedHistoryArgs = z.input<typeof sessionHistorySchema>;
 
 const historyRecordSchema = z.object({}).passthrough();
 const nonNegativeInteger = z.number().int().min(0);
@@ -198,6 +285,16 @@ const historyDiagnosticSchema = z
     source: z.string().min(1),
     code: z.string().min(1),
     message: z.string().min(1),
+  })
+  .passthrough();
+const evidenceMetadataSchema = z
+  .object({
+    source: z.string().min(1),
+    completeness: z.enum(['complete', 'partial', 'unavailable', 'redacted', 'expired']),
+    asOf: z.string().optional(),
+    retention: z.record(z.unknown()).optional(),
+    warnings: z.array(historyDiagnosticSchema).optional(),
+    errors: z.array(historyDiagnosticSchema).optional(),
   })
   .passthrough();
 const historyMetaSchema = z
@@ -210,6 +307,7 @@ const historyMetaSchema = z
     source_chain: z.array(z.string()),
     warnings: z.array(historyDiagnosticSchema).optional(),
     errors: z.array(historyDiagnosticSchema).optional(),
+    evidence: evidenceMetadataSchema.optional(),
   })
   .passthrough();
 const historyListResponseSchema = z
@@ -219,6 +317,14 @@ const historyListResponseSchema = z
     offset: nonNegativeInteger,
     limit: z.number().int().min(1).max(HISTORY_PAGE_MAX),
     sessions: z.array(historyRecordSchema).max(HISTORY_PAGE_MAX),
+    _meta: z
+      .object({
+        evidence: evidenceMetadataSchema,
+        nextCursor: z.string().optional(),
+        snapshot: z.string().optional(),
+      })
+      .passthrough()
+      .optional(),
   })
   .passthrough();
 const historyGetResponseSchema = z
@@ -237,11 +343,18 @@ export function buildSessionHistoryPath(args: ParsedHistoryArgs): string {
   const params = new URLSearchParams();
   params.set('limit', String(args.limit));
   params.set('offset', String(args.offset));
+  if (args.cursor) params.set('cursor', args.cursor);
+  if (args.snapshot) params.set('snapshot', args.snapshot);
 
   if (args.action === 'get') {
     appendArray(params, 'types', args.types);
     appendValue(params, 'eventType', args.eventType);
     appendValue(params, 'spanId', args.spanId);
+    if (args.hasError !== undefined) params.set('hasError', String(args.hasError));
+    appendValue(params, 'failureCode', args.failureCode);
+    appendValue(params, 'turnId', args.turnId);
+    appendValue(params, 'requestId', args.requestId);
+    appendValue(params, 'traceId', args.traceId);
     return `/api/projects/${projectId}/sessions/${encodeURIComponent(args.sessionId)}/traces?${params.toString()}`;
   }
 
@@ -251,13 +364,21 @@ export function buildSessionHistoryPath(args: ParsedHistoryArgs): string {
   appendArray(params, 'environment', args.environment);
   appendValue(params, 'disposition', args.disposition);
   appendValue(params, 'outcome', args.outcome);
+  if (args.hasError !== undefined) params.set('hasError', String(args.hasError));
+  appendValue(params, 'failureCode', args.failureCode);
+  appendValue(params, 'turnId', args.turnId);
+  appendValue(params, 'requestId', args.requestId);
+  appendValue(params, 'traceId', args.traceId);
   appendValue(params, 'q', args.q);
   if (args.mine !== undefined) params.set('mine', String(args.mine));
   if (!args.range) appendValue(params, 'from', args.from);
   appendValue(params, 'to', args.to);
   appendValue(params, 'range', args.range);
-  params.set('sortBy', args.sortBy);
-  params.set('sortDir', args.sortDir);
+  appendValue(params, 'sortBy', args.sortBy);
+  appendValue(params, 'sortDir', args.sortDir);
+  if (args.stable && !args.cursor && !args.snapshot) {
+    params.set('snapshot', new Date().toISOString());
+  }
   return `/api/projects/${projectId}/sessions?${params.toString()}`;
 }
 
@@ -294,7 +415,111 @@ function normalizeHistoryResponse(
       status: response.status,
     });
   }
-  return parsed.data as HistoryListResponse | HistoryGetResponse;
+  if (action === 'list') {
+    const list = parsed.data as HistoryListResponse;
+    const meta = asRecord(list._meta) ?? {};
+    const evidence = isRecord(meta.evidence)
+      ? normalizeEvidenceMetadata(meta.evidence, 'runtime.sessions', meta)
+      : normalizeEvidenceMetadata(
+          {
+            source: 'runtime.sessions',
+            completeness: meta.partial === true ? 'partial' : 'complete',
+            ...(meta.snapshot ? { asOf: meta.snapshot } : {}),
+          },
+          'runtime.sessions',
+          meta,
+        );
+    return {
+      ...list,
+      _meta: {
+        ...meta,
+        evidence,
+      },
+    };
+  }
+  const history = parsed.data as HistoryGetResponse;
+  const meta = history._meta;
+  const evidence =
+    isRecord(meta.evidence) && typeof meta.evidence.source === 'string'
+      ? normalizeEvidenceMetadata(meta.evidence, meta.source, meta)
+      : normalizeEvidenceMetadata(
+          {
+            source: meta.source,
+            completeness: meta.errors?.length ? 'partial' : 'complete',
+            ...(meta.warnings?.length ? { warnings: meta.warnings } : {}),
+            ...(meta.errors?.length ? { errors: meta.errors } : {}),
+          },
+          meta.source,
+          meta,
+        );
+  return {
+    ...history,
+    _meta: {
+      ...meta,
+      evidence,
+    },
+  };
+}
+
+function normalizeEvidenceMetadata(
+  raw: Record<string, unknown>,
+  fallbackSource: string,
+  meta: Record<string, unknown>,
+): EvidenceMetadata {
+  const counts = asRecord(raw.counts);
+  const sourceChain = Array.isArray(raw.sourceChain)
+    ? raw.sourceChain.filter((value): value is string => typeof value === 'string')
+    : Array.isArray(meta.source_chain)
+      ? meta.source_chain.filter((value): value is string => typeof value === 'string')
+      : undefined;
+  const completeness =
+    raw.completeness === 'complete' ||
+    raw.completeness === 'partial' ||
+    raw.completeness === 'unavailable' ||
+    raw.completeness === 'redacted' ||
+    raw.completeness === 'expired'
+      ? raw.completeness
+      : raw.state === 'complete' ||
+          raw.state === 'partial' ||
+          raw.state === 'unavailable' ||
+          raw.state === 'redacted' ||
+          raw.state === 'expired'
+        ? raw.state
+        : 'complete';
+  const availableCount =
+    typeof raw.availableCount === 'number'
+      ? raw.availableCount
+      : typeof counts?.availableCount === 'number'
+        ? counts.availableCount
+        : typeof meta.available_count === 'number'
+          ? meta.available_count
+          : undefined;
+  const returnedCount =
+    typeof raw.returnedCount === 'number'
+      ? raw.returnedCount
+      : typeof counts?.loadedCount === 'number'
+        ? counts.loadedCount
+        : typeof meta.loaded_count === 'number'
+          ? meta.loaded_count
+          : undefined;
+  const isTruncated =
+    typeof raw.isTruncated === 'boolean'
+      ? raw.isTruncated
+      : typeof counts?.isTruncated === 'boolean'
+        ? counts.isTruncated
+        : typeof meta.is_truncated === 'boolean'
+          ? meta.is_truncated
+          : undefined;
+  return {
+    ...raw,
+    source: typeof raw.source === 'string' ? raw.source : fallbackSource,
+    completeness,
+    state: completeness,
+    ...(sourceChain?.length ? { sourceChain } : {}),
+    ...(availableCount !== undefined ? { availableCount } : {}),
+    ...(returnedCount !== undefined ? { returnedCount } : {}),
+    ...(isTruncated !== undefined ? { isTruncated } : {}),
+  } as EvidenceMetadata;
 }
 
 function normalizeHttpFailure(response: BoundedHttpResult): HistoryErrorEnvelope {
@@ -390,6 +615,10 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function appendArray(params: URLSearchParams, name: string, values?: string[]): void {

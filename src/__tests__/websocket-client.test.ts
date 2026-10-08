@@ -79,6 +79,56 @@ describe('WebSocketClient', () => {
     client.disconnect();
   });
 
+  test('forwards optional Runtime load fields when provided', async () => {
+    const server = await createWebSocketServer();
+    const client = new WebSocketClient({ url: server.url, connectionTimeoutMs: 500 });
+    client.setAuthToken('jwt-token');
+
+    await client.connect();
+    const messagePromise = server.nextMessage();
+
+    client.loadAgent('/tmp/agent.abl', 'project-1', {
+      deploymentId: 'deployment-1',
+      environment: 'staging',
+      versionId: 'version-1',
+      initialMessage: 'hello',
+      callerData: { customerId: 'customer-1' },
+      interactionContext: { locale: 'en-US', timezone: 'UTC' },
+    });
+
+    expect(JSON.parse(await messagePromise)).toEqual({
+      type: 'load_agent',
+      agentPath: '/tmp/agent.abl',
+      projectId: 'project-1',
+      deploymentId: 'deployment-1',
+      environment: 'staging',
+      versionId: 'version-1',
+      initialMessage: 'hello',
+      callerData: { customerId: 'customer-1' },
+      interactionContext: { locale: 'en-US', timezone: 'UTC' },
+    });
+    client.disconnect();
+  });
+
+  test('forwards the caller correlation id for durable turn lookup', async () => {
+    const server = await createWebSocketServer();
+    const client = new WebSocketClient({ url: server.url, connectionTimeoutMs: 500 });
+    client.setAuthToken('jwt-token');
+
+    await client.connect();
+    const messagePromise = server.nextMessage();
+
+    client.sendMessage('session-1', 'hello', 'mcp-request-1');
+
+    expect(JSON.parse(await messagePromise)).toEqual({
+      type: 'send_message',
+      sessionId: 'session-1',
+      text: 'hello',
+      messageId: 'mcp-request-1',
+    });
+    client.disconnect();
+  });
+
   test('dispatches generic and typed server messages', async () => {
     const server = await createWebSocketServer();
     const client = new WebSocketClient({ url: server.url, connectionTimeoutMs: 500 });

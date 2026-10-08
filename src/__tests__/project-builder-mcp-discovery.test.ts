@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 describe('project-builder MCP protocol discovery', () => {
-  it('redacts credential-bearing schema errors at the protocol boundary', async () => {
+  it('does not echo credential-bearing schema inputs at the protocol boundary', async () => {
     const { client } = await connectedServer();
     const result = await client.callTool({
       name: 'platform_agents',
@@ -27,7 +27,7 @@ describe('project-builder MCP protocol discovery', () => {
 
     expect(result.isError).toBe(true);
     expect(text).not.toContain('sentinel');
-    expect(text).toContain('[REDACTED]');
+    expect(text).toContain('errorName');
   });
 
   it('advertises exactly two generic tools with equal text and structured envelopes', async () => {
@@ -215,6 +215,14 @@ describe('project-builder MCP protocol discovery', () => {
         onError?: (message: string) => void;
         onInfo?: (message: string, configured: boolean) => void;
       };
+      sessionConnections: {
+        configureClient?: (client: unknown) => void;
+        register: (sessionId: string, client: unknown) => void;
+        clear: () => void;
+      };
+      context: {
+        authenticate: (options?: { authToken?: string }) => Promise<{ method: string }>;
+      };
     };
     internal.wsClient.onTraceEvent?.('session-1', {
       id: 'event-1',
@@ -229,6 +237,24 @@ describe('project-builder MCP protocol discovery', () => {
     internal.wsClient.onDisconnected?.();
     internal.wsClient.onError?.('expected test error');
     internal.wsClient.onInfo?.('expected test info', true);
+    internal.sessionConnections.configureClient?.(internal.wsClient);
+    internal.sessionConnections.register('evicted-session', internal.wsClient);
+    await expect(internal.context.authenticate({ authToken: 'test-token' })).resolves.toMatchObject(
+      {
+        method: 'explicit_token',
+      },
+    );
+    internal.sessionConnections.clear();
+    await server.stop();
+  });
+
+  it('starts through the stdio lifecycle without requiring a live transport in embedders', async () => {
+    const server = new MCPDebugServer({ serverUrl: 'https://agents-dev.kore.ai' });
+    const connect = vi.spyOn(server, 'connect').mockResolvedValue(undefined);
+
+    await server.start();
+
+    expect(connect).toHaveBeenCalledWith(expect.anything());
     await server.stop();
   });
 });
