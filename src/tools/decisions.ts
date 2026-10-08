@@ -120,7 +120,8 @@ async function explainHistoricalDecision(
     buildHistoricalTracesPath(args.projectId, args.sessionId, {
       limit: 1000,
       offset: 0,
-      types: 'decision,constraint_check,flow_transition,handoff,escalation,delegate_start',
+      types:
+        'decision,constraint_check,flow_transition,handoff,escalation,delegate_start,routing_surface,availability_refused',
       source: 'durable',
     }),
   );
@@ -289,6 +290,9 @@ function explainFromTraceEvents(ctx: DebugContext, sessionId: string, lastN: num
     'handoff',
     'escalation',
     'delegate_start',
+    // ENABLED_WHEN route availability: routes offered/withheld and refusals.
+    'routing_surface',
+    'availability_refused',
   ];
   const events = ctx.traceStore.getBySession(sessionId, undefined, decisionTypes as any);
 
@@ -397,6 +401,37 @@ function explainEvent(event: TraceEventWithId, ctx: DebugContext): Record<string
         targetAgent: event.data.agent,
         input: event.data.input,
         useResult: event.data.useResult,
+        context: getContextForEvent(event, ctx),
+      };
+
+    case 'routing_surface': {
+      const offered = (event.data.offered ?? {}) as { handoffs?: string[]; delegates?: string[] };
+      const withheld = Array.isArray(event.data.withheld)
+        ? (event.data.withheld as Array<{ target?: string; reason?: string; condition?: string }>)
+        : [];
+      const names = [...(offered.handoffs ?? []), ...(offered.delegates ?? [])];
+      return {
+        ...base,
+        summary: `Routes offered: ${names.length > 0 ? names.join(', ') : 'none'}${
+          withheld.length > 0
+            ? `; withheld: ${withheld.map((w) => `${w.target} (${w.reason})`).join(', ')}`
+            : ''
+        }`,
+        offered,
+        withheld,
+      };
+    }
+
+    case 'availability_refused':
+      return {
+        ...base,
+        summary: `Route to ${event.data.target} refused (${event.data.reason}); failure policy: ${event.data.failurePolicy}`,
+        target: event.data.target,
+        section: event.data.section,
+        route: event.data.route,
+        reason: event.data.reason,
+        entries: event.data.entries,
+        failurePolicy: event.data.failurePolicy,
         context: getContextForEvent(event, ctx),
       };
 

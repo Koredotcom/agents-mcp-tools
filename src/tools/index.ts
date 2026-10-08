@@ -448,7 +448,7 @@ Requires HARNESS_API_KEY environment variable.`,
   {
     name: 'platform_arch_auto_loop',
     description:
-      'Drive Arch Auto Loop repair workflows through the Studio API. Actions: list, create, get, list_proposals (repair proposals with gate results explaining blocked/rejected candidates), execute_action, record_decision for project-scoped Auto Loop runs.',
+      "Drive Arch Auto Loop repair workflows through the Studio API. Actions: list, create (body.approvalMode: autopilot applies verified fixes on its own, copilot applies only fixes classified low risk, advisor applies nothing without approval; omit to keep a resumed run's mode), get, list_proposals (repair proposals with gate results explaining blocked/rejected candidates), set_approval_mode (change a live run's mode without creating a run; autopilot/copilot need optimization:apply), execute_action, record_decision for project-scoped Auto Loop runs.",
     schema: platformArchAutoLoopSchema,
     handler: platformArchAutoLoop as (args: unknown, ctx: DebugContext) => Promise<string>,
   },

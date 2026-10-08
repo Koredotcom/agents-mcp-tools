@@ -199,6 +199,7 @@ const FOCUSED_ACTIONS_BY_TOOL = Object.freeze({
     'list',
     'list_proposals',
     'record_decision',
+    'set_approval_mode',
   ],
   platform_auth_profiles: [
     'create',

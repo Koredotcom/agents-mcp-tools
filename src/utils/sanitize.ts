@@ -1,3 +1,5 @@
+import { isTemplateOnlyCredentialValue } from './template-reference.js';
+
 const SENSITIVE_KEYS =
   /^(api[_-]?key|x[_-]?api[_-]?key|secret|password|token|authorization|proxy[_-]?authorization|cookie|set[_-]?cookie|credential|private[_-]?key|access[_-]?key|client[_-]?secret|(access|refresh|id|bearer)[_-]?token)$/i;
 
@@ -19,6 +21,14 @@ const HIGH_CONFIDENCE_SECRET_PATTERNS: readonly RegExp[] = [
   /\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}\b/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
 ];
+const AUTH_HEADER_CREDENTIAL_PATTERN =
+  /(?:^\s*|[\r\n{,]\s*)(?:-\s*)?["']?(?:authorization|proxy-authorization|www-authenticate|x-api-key|api-key|x-auth-token)["']?\s*[:=]\s*("[^"\r\n]*"|'[^'\r\n]*'|(?:(?:bearer|basic|token)[ \t]+)?(?:\{\{[^{}\r\n]*\}\}|[^\s,;}])+)([^\n]*)/gi;
+/**
+ * What may follow a header value on its line without carrying credential material.
+ * Structural punctuation only — a `#` comment or a lone `\r` can still hide a
+ * literal, and the previous behaviour withheld those files too.
+ */
+const AUTH_HEADER_SAFE_TRAILER = /^[ \t,}\]]*\r?$/;
 const HIERARCHICAL_URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi;
 const MAX_NESTED_URL_PARAMETER_CHARS = 16_384;
 const NESTED_URL_SCAN_CHUNK_CHARS = 4_096;
@@ -88,6 +98,136 @@ function containsSensitiveText(
   redactPii = false,
 ): boolean {
   return redactSensitiveText(value, redactUrlLocations, redactPii) !== value;
+}
+
+/**
+ * Detect only credentials that justify withholding an exported file wholesale.
+ *
+ * This deliberately excludes the broad key/value compatibility sanitizer: a
+ * file body is an opaque artifact and changing it can invalidate JSON, YAML, or
+ * authored DSL. The MCP export boundary may withhold provider-shaped material
+ * and explicit auth-header credentials, while ordinary prose remains intact.
+ */
+export function containsHighConfidenceSecretText(value: string): boolean {
+  // An auth header whose value is only a template reference
+  // (`Authorization: "Bearer {{_secret.otp}}"`) carries no credential; withholding
+  // the whole file for it dropped working tools from MCP exports.
+  for (const match of value.matchAll(AUTH_HEADER_CREDENTIAL_PATTERN)) {
+    // The value must be references only AND nothing but syntax may follow it on
+    // the line: `Authorization: "{{input.a}}" hunter2` still carries a literal.
+    const templateOnly = isTemplateOnlyCredentialValue(match[1] ?? '');
+    if (!templateOnly || !AUTH_HEADER_SAFE_TRAILER.test(match[2] ?? '')) return true;
+  }
+  for (const pattern of HIGH_CONFIDENCE_SECRET_PATTERNS) {
+    pattern.lastIndex = 0;
+    for (const match of value.matchAll(pattern)) {
+      if (!isTemplateOnlyCredentialValue(match[0])) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Remove provider-shaped secrets and URL credentials from authored source
+ * (DSL), leaving template references such as `{{secrets.KEY}}` intact.
+ *
+ * Unlike `redactSensitiveText` this applies no generic `key=value` rewriting —
+ * source has its own syntax, which the caller preserves — so it is only safe as
+ * the final pass of a syntax-aware redactor.
+ */
+export function redactHighConfidenceSecretsInSource(value: string): string {
+  let sanitized = value.replace(HIERARCHICAL_URL_IN_TEXT, redactSourceUrl);
+  for (const pattern of HIGH_CONFIDENCE_SECRET_PATTERNS) {
+    pattern.lastIndex = 0;
+    sanitized = sanitized.replace(pattern, (match) =>
+      isTemplateOnlyCredentialValue(match) ? match : '[REDACTED]',
+    );
+  }
+  return sanitized.replace(
+    /(https?:\/\/)([^\s/@:"']+:[^\s/@"']+)@/gi,
+    (match, scheme: string, userinfo: string) =>
+      isTemplateOnlyCredentialValue(userinfo) ? match : `${scheme}[REDACTED]@`,
+  );
+}
+
+const SOURCE_URL_PARTS = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
+
+/** A copy of `value` with each template reference replaced by a neutral word. */
+function withoutTemplates(value: string): string {
+  return value.replace(/\{\{[^{}]*\}\}/g, 'ref');
+}
+
+/**
+ * Run the URL parameter rules on raw text, keeping template-only values.
+ * `redactUrlParameters` masks every value of a sensitive key whatever it holds, so
+ * template-only values are put back afterwards, in order, per key.
+ */
+function redactSourceUrlParameters(raw: string): { value: string; redacted: boolean } {
+  const kept = new Map<string, string[]>();
+  for (const pair of raw.split(/[&;]/)) {
+    const separator = pair.indexOf('=');
+    if (separator <= 0) continue;
+    const paramValue = pair.slice(separator + 1);
+    if (isTemplateOnlyCredentialValue(paramValue)) {
+      const key = pair.slice(0, separator);
+      kept.set(key, [...(kept.get(key) ?? []), paramValue]);
+    }
+  }
+  const result = redactUrlParameters(raw);
+  if (kept.size === 0) return result;
+  const value = result.value.replace(
+    /(^|[&;])([^=&;]+)=\[REDACTED\]/g,
+    (whole, delimiter: string, key: string) => {
+      const original = kept.get(key)?.shift();
+      if (original === undefined) return whole;
+      return `${delimiter}${key}=${original}`;
+    },
+  );
+  return { value, redacted: result.redacted && value !== raw };
+}
+
+/**
+ * URL redaction for authored source.
+ *
+ * A query value or userinfo that is only a template reference
+ * (`?api_key={{_secret.k}}`, `https://{{input.u}}:{{_secret.p}}@`) is a binding, not a
+ * credential: masking it meant a read-modify-write persisted `[REDACTED]` into the
+ * endpoint. A URL containing a reference is therefore redacted on its RAW text —
+ * rebuilding it through `new URL()` percent-encodes `{{...}}` in the path, which
+ * silently corrupts `/customers/{{input.id}}` with no marker left to catch it.
+ * The same rules apply as for any URL; only the template-only values are kept.
+ */
+function redactSourceUrl(candidate: string): string {
+  // WHATWG URLs treat `\` as `/`; splitting raw text cannot, so such a URL takes the
+  // previous path unchanged (template values masked, never a literal kept).
+  if (!candidate.includes('{{') || candidate.includes('\\')) {
+    return redactHierarchicalUrl(candidate, false);
+  }
+  const parts = candidate.match(SOURCE_URL_PARTS);
+  if (!parts) return redactHierarchicalUrl(candidate, false);
+  const [, scheme = '', authority = '', path = '', search = '', hash = ''] = parts;
+
+  const at = authority.lastIndexOf('@');
+  const userinfo = at >= 0 ? authority.slice(0, at) : '';
+  const host = at >= 0 ? authority.slice(at + 1) : authority;
+  const keepUserinfo = at >= 0 && isTemplateOnlyCredentialValue(userinfo);
+  const nextAuthority = at < 0 ? host : `${keepUserinfo ? userinfo : '[REDACTED]'}@${host}`;
+
+  const nextPath = containsSensitiveUrlLocationMaterial(withoutTemplates(path))
+    ? '/[REDACTED_PATH]'
+    : path;
+  const nextSearch = search ? `?${redactSourceUrlParameters(search.slice(1)).value}` : '';
+
+  let nextHash = hash;
+  if (hash) {
+    const body = hash.slice(1);
+    nextHash = body.includes('=')
+      ? `#${redactSourceUrlParameters(body).value}`
+      : containsSensitiveUrlLocationMaterial(withoutTemplates(body))
+        ? '#[REDACTED_FRAGMENT]'
+        : hash;
+  }
+  return `${scheme}${nextAuthority}${nextPath}${nextSearch}${nextHash}`;
 }
 
 function decodeUrlParameterOnce(encodedValue: string): string {

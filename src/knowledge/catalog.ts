@@ -710,7 +710,7 @@ const TOOL_OPERATION_SAFETY = Object.freeze({
   ),
   platform_arch_auto_loop: rules(
     ['list', 'get', 'list_proposals'],
-    ['create', 'record_decision'],
+    ['create', 'set_approval_mode', 'record_decision'],
     [],
     ['execute_action'],
   ),

@@ -4,6 +4,25 @@
 
 It works with any MCP-compatible client (Claude Code, Cursor, VS Code, Codex CLI, and others). The server is exposed to clients under the name **`arch-agent-platform`**, and its tools are prefixed `platform_*` and `debug_*`.
 
+## `1.8.0` release
+
+`@koreai/arch-mcp-tools@1.8.0` adds agent-engineering guidance skills for Claude Code and Codex. It
+is a SemVer minor: no MCP tool, action or input changed.
+
+**Twelve new skills.** `arch-agent-guide` routes a developer's question to the right skill, and
+eleven task skills cover session explanation, experience contracts, topology, context budgets,
+latency and cost, voice design, evals, release checks, tools, workflows and knowledge search. Each
+asks the assistant for a plain-language answer with tables, quoted evidence and a glossary.
+
+**Installer.** `arch-mcp-guidance install|uninstall` now acts on every bundled skill (`--skill`
+picks a subset; `list` prints them). Every skill is checked before anything is written or removed.
+Re-running `install` upgrades an earlier version's unmodified skills in place, including an
+existing `arch-platform` install from 1.7.0.
+
+```bash
+npx -y -p @koreai/arch-mcp-tools@1.8.0 arch-mcp-guidance install --client claude --scope project
+```
+
 ## `1.7.0` release
 
 `@koreai/arch-mcp-tools@1.7.0` is the Artemis 1.7.0 line release. It supersedes the unpublished
@@ -239,7 +258,7 @@ args:     -y  @koreai/arch-mcp-tools
 ```
 
 Add it under a server named `arch-agent-platform` using your client's config below. The unpinned
-form follows the npm `latest` tag; use `@koreai/arch-mcp-tools@1.7.0` for a reproducible install.
+form follows the npm `latest` tag; use `@koreai/arch-mcp-tools@1.8.0` for a reproducible install.
 (No environment is baked in — see [Choosing an environment](#choosing-an-environment).)
 
 ### Claude Code
@@ -309,10 +328,29 @@ args = ["-y", "@koreai/arch-mcp-tools"]
 
 Configure a **stdio** server with command `npx` and args `["-y", "@koreai/arch-mcp-tools"]`. Optionally set an `AGENTS_URL` environment variable to pin an environment.
 
-### Optional Codex or Claude guidance skill
+### Optional Codex or Claude guidance skills
 
-The package ships one canonical `arch-platform` skill grounded in the server's versioned operation
-catalog. Installation is explicit and never runs as part of normal MCP startup:
+The package ships a set of skills for Claude Code and Codex. Installation is explicit and never runs
+as part of normal MCP startup.
+
+| Skill                      | Use it for                                                                        |
+| -------------------------- | --------------------------------------------------------------------------------- |
+| `arch-agent-guide`         | Start here: routes a question to the right skill and sets the working rules       |
+| `arch-platform`            | Planning and verifying platform operations from the code-backed operation catalog |
+| `arch-explain-session`     | Turn-by-turn explanation of a session, the first wrong event and the fix          |
+| `arch-experience-contract` | Per-intent success definitions, latency targets and model-call budgets            |
+| `arch-topology`            | Single agent, flow or multi-agent topology, handoff context and multi-intent      |
+| `arch-context-budget`      | What the model sees each turn, truncation markers and context growth              |
+| `arch-latency-cost`        | Most expensive turns, model calls per turn and the lever for each                 |
+| `arch-voice-design`        | ASR, listening settings, latency profile and realtime speech-to-speech            |
+| `arch-eval-catalog`        | Scenario catalogs, evaluators and eval run comparison                             |
+| `arch-tool-design`         | Tool contracts: effects, confirmation, idempotency, result shaping, errors        |
+| `arch-workflow-design`     | Workflow-backed tools, sync vs async, versions, executions and human steps        |
+| `arch-knowledge-search`    | Knowledge-base ingestion, retrieval settings, permissions and wrong answers       |
+| `arch-release-check`       | Lint, validation, eval compare and the pre-ship checklist                         |
+
+Every task skill asks the assistant for a plain-language answer with tables, quoted evidence and a
+glossary, so the result can be checked rather than taken on trust.
 
 ```bash
 # User scope
@@ -324,8 +362,17 @@ npx -y -p @koreai/arch-mcp-tools arch-mcp-guidance install --client codex --scop
 npx -y -p @koreai/arch-mcp-tools arch-mcp-guidance install --client claude --scope project
 ```
 
-The installer refuses unmanaged or modified files and records hashes in an ownership manifest.
-Replace `install` with `uninstall` to remove only unchanged files owned by this package.
+`install` and `uninstall` act on every bundled skill; add `--skill <name>` (repeatable) to pick a
+subset, and run `arch-mcp-guidance list` to print the bundled skill names. The installer records
+hashes in an ownership manifest per skill and checks every skill before writing or removing
+anything, so a refused install or uninstall leaves all files unchanged. It refuses unmanaged or
+modified files; a default `uninstall` skips same-named directories it does not own and reports them.
+After a package upgrade, re-run `install`: it replaces skills installed by an earlier version in
+place when their files are unchanged and the skill directory holds nothing else, and refuses
+otherwise. From this release on, installing with an older package replaces newer skills the same way; to go
+back to 1.7.0 or earlier, run this release's `uninstall` first. Operating-system
+metadata files such as `.DS_Store` are ignored. `uninstall` removes only unchanged files owned by
+this package and finishes an interrupted uninstall when re-run.
 
 ### Or just ask your assistant
 

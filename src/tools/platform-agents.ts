@@ -13,6 +13,11 @@ import type { DebugContext } from './index.js';
 import { validatePathParam } from '../utils/validate.js';
 import { findSensitiveFieldPath, sanitizeResponse } from '../utils/sanitize.js';
 import {
+  DSL_SOURCE_SANITIZER_POLICY,
+  findRedactedCredentialPath,
+  redactedCredentialWriteError,
+} from '../utils/dsl-source.js';
+import {
   postStudioJson,
   requestStudioJson,
   StudioResponseBodyTimeoutError,
@@ -89,7 +94,11 @@ export const platformAgentsSchema = z.discriminatedUnion('action', [
 type PlatformAgentsArgs = z.infer<typeof platformAgentsSchema>;
 
 function success(data: unknown): string {
-  return JSON.stringify(sanitizeResponse({ success: true, data }), null, 2);
+  return JSON.stringify(
+    sanitizeResponse({ success: true, data }, DSL_SOURCE_SANITIZER_POLICY),
+    null,
+    2,
+  );
 }
 
 function failure(error: string, hint?: string, retryAfter?: string): string {
@@ -112,7 +121,11 @@ export async function platformAgents(
   ctx: DebugContext,
   studioDependencies?: StudioApiDependencies,
 ): Promise<string> {
-  const unsafePath = findSensitiveFieldPath(args);
+  const maskedPath = findRedactedCredentialPath(args);
+  if (maskedPath) {
+    return failure(redactedCredentialWriteError(maskedPath));
+  }
+  const unsafePath = findSensitiveFieldPath(args, '', DSL_SOURCE_SANITIZER_POLICY);
   if (unsafePath) {
     return failure(`Raw credential field "${unsafePath}" is not allowed in MCP arguments.`);
   }

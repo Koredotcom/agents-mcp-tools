@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Latency and Cost
+  short_description: Find the most expensive turns and cut model calls, tokens and latency safely
+  default_prompt: Find the most expensive turns in this project, show where each model call and token goes, and recommend one lever per hotspot with the evals to re-run.

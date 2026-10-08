@@ -49,6 +49,9 @@ type FlowTraceEventType =
 
 type DelegationTraceEventType = 'delegate_start' | 'delegate_complete';
 
+/** ENABLED_WHEN route availability: routes offered/withheld per turn, and refusals. */
+type RouteAvailabilityTraceEventType = 'routing_surface' | 'availability_refused';
+
 type DSLTraceEventType =
   | 'dsl_collect'
   | 'dsl_prompt'
@@ -204,7 +207,9 @@ type VoiceTraceEventType =
   | 'voice_realtime_turn_end'
   | 'voice_realtime_tool_call'
   | 'voice_realtime_connection'
-  | 'voice_realtime_interruption';
+  | 'voice_realtime_interruption'
+  // ABLP-5721: runtime_speech_* evidence and the other realtime diagnostics.
+  | 'voice_realtime_diagnostic';
 
 type ChannelTraceEventType = 'channel_response_sent';
 type A2ATraceEventType = 'handoff_progress';
@@ -230,6 +235,7 @@ export type TraceEventType =
   | AgentTraceEventType
   | FlowTraceEventType
   | DelegationTraceEventType
+  | RouteAvailabilityTraceEventType
   | DSLTraceEventType
   | EngineTraceEventType
   | ToolTraceEventType
@@ -261,6 +267,11 @@ export interface TraceEvent {
   executionId?: string;
   /** Canonical per-emitter event sequence. */
   eventSeq?: number;
+  /**
+   * ABLP-5772 FR-13: the stored failure verdict, present on events read from
+   * durable Runtime history. Live WebSocket events do not carry it.
+   */
+  isFailure?: boolean;
 }
 
 export interface TraceEventWithId extends TraceEvent {

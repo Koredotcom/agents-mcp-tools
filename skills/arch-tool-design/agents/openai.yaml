@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Tool Design
+  short_description: Design and debug agent tools with effects, confirmation, result shaping and errors
+  default_prompt: Review this agent's tools, show each tool's contract in a table, and recommend the changes that make writes safe and results small.

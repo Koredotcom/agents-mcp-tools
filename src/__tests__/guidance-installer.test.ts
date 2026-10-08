@@ -114,7 +114,10 @@ describe('Arch MCP guidance installer', () => {
     const destination = await installGuidance(options);
 
     await writeFile(join(copiedSource, 'SKILL.md'), 'changed canonical guidance');
-    await expect(installGuidance(options)).rejects.toThrow(/overwrite/);
+    expect(await installGuidance(options)).toBe(destination);
+    expect(await readFile(join(destination, 'SKILL.md'), 'utf8')).toBe(
+      'changed canonical guidance',
+    );
 
     const manifestPath = join(destination, '.arch-mcp-guidance.json');
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));

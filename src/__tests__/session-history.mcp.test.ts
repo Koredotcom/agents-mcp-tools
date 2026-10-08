@@ -69,7 +69,9 @@ const LEGACY_TOOL_NAMES = [
 // behaviour: for the string fields the new `anyOf: [string, null]` is strictly wider, and for the
 // object fields the advertised `string` was always rejected by the zod runtime anyway. The
 // correction only makes documented-but-unreachable calls reachable.
-const LEGACY_DISCOVERY_SHA256 = 'ad7e39599c5cba2651cc2e4efe98030e421d0c43217c1f5f7a9dff66ca4bb95b';
+// Re-pinned for ABLP-5653 after updating the shared platform_workflows schema description;
+// the ordered legacy tool-name contract remains unchanged.
+const LEGACY_DISCOVERY_SHA256 = 'f122eccf8c8679143a0eacb3147bfecf52ad91d56d2437e82869a45be9f0c52e';
 const active: Array<{ client: Client; server: MCPDebugServer }> = [];
 const httpServers: HttpServer[] = [];
 

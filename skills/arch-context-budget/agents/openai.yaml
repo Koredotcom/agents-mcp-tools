@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Context Budget
+  short_description: Show what the model sees each turn, what grows, and the lever that stops it
+  default_prompt: Check what the model saw on turns 1, 5, 10 and 20 of this session, list every truncation marker, and tell me what grows and how to stop it.

@@ -1,0 +1,432 @@
+{
+  "description": "ABLP-5772 FR-1 rule table. `stored` rows are platform_events rows judged by isFailurePlatformEvent/computeFailureVerdict. `live` rows are trace events judged by isFailureTraceEvent; `resolved` (when present) is the resolveTraceEventFailure verdict, which prefers a boolean isFailure. Every consumer's failure classification must equal these verdicts (UT-1, UT-2, UT-14).",
+  "stored": [
+    {
+      "id": "S01",
+      "event_type": "tool.call.retried",
+      "has_error": 1,
+      "expected": false
+    },
+    {
+      "id": "S02",
+      "event_type": "tool.error.handled",
+      "has_error": 1,
+      "expected": false
+    },
+    {
+      "id": "S03",
+      "event_type": "agent.error.handled",
+      "has_error": 1,
+      "expected": false
+    },
+    {
+      "id": "S04",
+      "event_type": "agent.escalation.triggered",
+      "has_error": 1,
+      "expected": false
+    },
+    {
+      "id": "S05",
+      "event_type": "voice.asr_cascade.detected",
+      "has_error": 1,
+      "expected": false
+    },
+    {
+      "id": "S06",
+      "event_type": "system.error",
+      "has_error": 0,
+      "expected": true
+    },
+    {
+      "id": "S07",
+      "event_type": "system.error",
+      "has_error": 1,
+      "expected": true
+    },
+    {
+      "id": "S08",
+      "event_type": "voice.bootstrap.failed",
+      "has_error": 0,
+      "expected": true
+    },
+    {
+      "id": "S09",
+      "event_type": "system.runtime_trace",
+      "has_error": 1,
+      "data": {
+        "_runtime_trace_type": "llm_call_attempt"
+      },
+      "expected": false
+    },
+    {
+      "id": "S10",
+      "event_type": "system.runtime_trace",
+      "has_error": 1,
+      "data": {
+        "_runtime_trace_type": "warning"
+      },
+      "expected": false
+    },
+    {
+      "id": "S11",
+      "event_type": "system.runtime_trace",
+      "has_error": 1,
+      "data": "{\"_runtime_trace_type\":\"llm_call_attempt\"}",
+      "expected": false
+    },
+    {
+      "id": "S12",
+      "event_type": "system.runtime_trace",
+      "has_error": 1,
+      "data": {
+        "_runtime_trace_type": "custom_step"
+      },
+      "expected": true
+    },
+    {
+      "id": "S13",
+      "event_type": "system.runtime_trace",
+      "has_error": 0,
+      "data": {
+        "_runtime_trace_type": "custom_step"
+      },
+      "expected": false
+    },
+    {
+      "id": "S14",
+      "event_type": "system.runtime_trace",
+      "has_error": 1,
+      "runtimeTraceType": "warning",
+      "data": {
+        "_runtime_trace_type": "custom_step"
+      },
+      "expected": false
+    },
+    {
+      "id": "S15",
+      "event_type": "system.runtime_trace",
+      "has_error": 1,
+      "data": "{not json",
+      "expected": true
+    },
+    {
+      "id": "S16",
+      "event_type": "tool.call.completed",
+      "has_error": 1,
+      "expected": true
+    },
+    {
+      "id": "S17",
+      "event_type": "tool.call.completed",
+      "has_error": 0,
+      "expected": false
+    },
+    {
+      "id": "S18",
+      "event_type": "tool.call.completed",
+      "has_error": true,
+      "expected": true
+    },
+    {
+      "id": "S19",
+      "event_type": "unknown.event",
+      "has_error": null,
+      "expected": false
+    }
+  ],
+  "live": [
+    {
+      "id": "L01",
+      "type": "tool_call",
+      "data": {
+        "toolName": "lookup"
+      },
+      "expected": false
+    },
+    {
+      "id": "L02",
+      "type": "tool_call",
+      "hasError": true,
+      "data": {},
+      "expected": true
+    },
+    {
+      "id": "L03",
+      "type": "tool_call",
+      "has_error": true,
+      "data": {},
+      "expected": true
+    },
+    {
+      "id": "L04",
+      "type": "tool_call",
+      "has_error": 1,
+      "data": {},
+      "expected": true
+    },
+    {
+      "id": "L05",
+      "type": "tool_call",
+      "error": true,
+      "data": {},
+      "expected": true
+    },
+    {
+      "id": "L06",
+      "type": "tool_call",
+      "data": {
+        "has_error": true
+      },
+      "expected": true
+    },
+    {
+      "id": "L07",
+      "type": "tool_call",
+      "data": {
+        "errorCode": "E1"
+      },
+      "expected": true
+    },
+    {
+      "id": "L08",
+      "type": "tool_call",
+      "data": {
+        "error_code": "E1"
+      },
+      "expected": true
+    },
+    {
+      "id": "L09",
+      "type": "tool_call",
+      "data": {
+        "errorMessage": "boom"
+      },
+      "expected": true
+    },
+    {
+      "id": "L10",
+      "type": "tool_call",
+      "data": {
+        "error_message": "boom"
+      },
+      "expected": true
+    },
+    {
+      "id": "L11",
+      "type": "tool_call",
+      "data": {
+        "error": "boom"
+      },
+      "expected": true
+    },
+    {
+      "id": "L12",
+      "type": "tool_call",
+      "data": {
+        "errorType": "Timeout"
+      },
+      "expected": true
+    },
+    {
+      "id": "L13",
+      "type": "user_message",
+      "data": {
+        "message": "hello",
+        "reason": "x",
+        "code": "y"
+      },
+      "expected": false
+    },
+    {
+      "id": "L14",
+      "type": "llm_call_attempt",
+      "hasError": true,
+      "data": {
+        "errorMessage": "429"
+      },
+      "expected": false
+    },
+    {
+      "id": "L15",
+      "type": "warning",
+      "data": {
+        "errorCode": "W1"
+      },
+      "expected": false
+    },
+    {
+      "id": "L16",
+      "type": "agent_error_handled",
+      "has_error": true,
+      "data": {
+        "error": "x"
+      },
+      "expected": false
+    },
+    {
+      "id": "L17",
+      "type": "tool_call_retry",
+      "data": {
+        "errorCode": "E"
+      },
+      "expected": false
+    },
+    {
+      "id": "L18",
+      "type": "escalation_triggered",
+      "data": {
+        "error": "x"
+      },
+      "expected": false
+    },
+    {
+      "id": "L19",
+      "type": "voice_asr_cascade",
+      "data": {
+        "errorType": "x"
+      },
+      "expected": false
+    },
+    {
+      "id": "L20",
+      "type": "tool.error.handled",
+      "data": {
+        "error": "x"
+      },
+      "expected": false
+    },
+    {
+      "id": "L21",
+      "type": "agent.error.handled",
+      "hasError": true,
+      "data": {},
+      "expected": false
+    },
+    {
+      "id": "L22",
+      "type": "error",
+      "data": {},
+      "expected": true
+    },
+    {
+      "id": "L23",
+      "type": "voice_bootstrap_failed",
+      "data": {},
+      "expected": true
+    },
+    {
+      "id": "L24",
+      "type": "system.error",
+      "data": {},
+      "expected": true
+    },
+    {
+      "id": "F15",
+      "type": "tool_call",
+      "data": {
+        "toolName": "delegate_to_billing",
+        "outcome": "condition_not_met",
+        "executionSkipped": true,
+        "operationalFailure": false,
+        "error": "condition not met"
+      },
+      "expected": false
+    },
+    {
+      "id": "L25",
+      "type": "tool_call",
+      "data": {
+        "toolName": "delegate_to_billing",
+        "outcome": "failed",
+        "error": "upstream 500"
+      },
+      "expected": true
+    },
+    {
+      "id": "L26",
+      "type": "tool_call",
+      "isFailure": false,
+      "has_error": true,
+      "data": {
+        "errorCode": "E"
+      },
+      "expected": true,
+      "resolved": false
+    },
+    {
+      "id": "L27",
+      "type": "tool_call",
+      "isFailure": true,
+      "data": {},
+      "expected": false,
+      "resolved": true
+    },
+    {
+      "id": "L28",
+      "type": "tool_call",
+      "has_error": false,
+      "data": {},
+      "expected": false
+    },
+    {
+      "id": "L29",
+      "type": "tool_call",
+      "has_error": 0,
+      "data": {},
+      "expected": false
+    },
+    {
+      "id": "F16",
+      "type": "tool_call",
+      "data": {
+        "toolName": "__delegate__",
+        "outcome": "condition_not_met",
+        "executionSkipped": true,
+        "operationalFailure": false,
+        "error": "condition not met"
+      },
+      "expected": false
+    },
+    {
+      "id": "F17",
+      "type": "tool_call",
+      "data": {
+        "tool": "delegate_to_billing",
+        "outcome": "condition_not_met",
+        "executionSkipped": true,
+        "operationalFailure": false,
+        "errorCode": "SKIPPED"
+      },
+      "expected": false
+    },
+    {
+      "id": "F18",
+      "type": "tool_call",
+      "data": {
+        "tool": "lookup",
+        "outcome": "condition_not_met",
+        "executionSkipped": true,
+        "operationalFailure": false,
+        "errorCode": "SKIPPED"
+      },
+      "expected": true
+    },
+    {
+      "id": "L30",
+      "type": "custom_step",
+      "isFailure": 1,
+      "data": {},
+      "expected": false,
+      "resolved": false
+    },
+    {
+      "id": "L31",
+      "type": "tool_call",
+      "isFailure": "0",
+      "has_error": true,
+      "data": {},
+      "expected": true,
+      "resolved": true
+    }
+  ]
+}

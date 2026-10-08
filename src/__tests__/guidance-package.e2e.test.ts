@@ -19,6 +19,21 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const execute = promisify(execFile);
+const BUNDLED_SKILLS = [
+  'arch-agent-guide',
+  'arch-context-budget',
+  'arch-eval-catalog',
+  'arch-experience-contract',
+  'arch-explain-session',
+  'arch-knowledge-search',
+  'arch-latency-cost',
+  'arch-platform',
+  'arch-release-check',
+  'arch-tool-design',
+  'arch-topology',
+  'arch-voice-design',
+  'arch-workflow-design',
+];
 const packageRoot = resolve(new URL('../../', import.meta.url).pathname);
 const roots: string[] = [];
 const fixtureRoots: string[] = [];
@@ -101,6 +116,12 @@ describe('published Arch MCP guidance package', () => {
         'skills/arch-platform/agents/openai.yaml',
         'dist/bin/arch-mcp-guidance.js',
         'dist/src/guidance-installer.js',
+        'skills/arch-explain-session/references/worked-example.md',
+        'skills/arch-context-budget/references/context-limits.md',
+        ...BUNDLED_SKILLS.flatMap((skill) => [
+          `skills/${skill}/SKILL.md`,
+          `skills/${skill}/agents/openai.yaml`,
+        ]),
       ]),
     );
     expect(packed[0].size).toBeLessThan(5 * 1024 * 1024);
@@ -140,6 +161,11 @@ describe('published Arch MCP guidance package', () => {
       expect(await readFile(join(skillRoot, 'SKILL.md'), 'utf8')).toContain(
         'arch://guidance/v1/manifest',
       );
+      const skillsDirectory = join(skillRoot, '..');
+      expect((await readdir(skillsDirectory)).sort()).toEqual(BUNDLED_SKILLS);
+      for (const skill of BUNDLED_SKILLS) {
+        expect(installed.stdout).toContain(`Installed ${join(skillsDirectory, skill)}`);
+      }
       const idempotent = await execute(
         guidanceBin,
         ['install', '--client', client, '--scope', scope],
@@ -154,6 +180,7 @@ describe('published Arch MCP guidance package', () => {
       );
       expect(uninstalled.stdout).toContain(`Uninstalled ${skillRoot}`);
       await expect(readFile(join(skillRoot, 'SKILL.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readdir(join(skillRoot, '..'))).toEqual([]);
     }
     expect(installRoot).not.toBe(packageRoot);
   }, 30_000);
@@ -322,6 +349,103 @@ describe('published Arch MCP guidance package', () => {
     );
     await expect(readFile(join(external, 'openai.yaml'), 'utf8')).resolves.toBe(expectedAgent);
   }, 60_000);
+
+  it('lists bundled skills and installs a requested subset through the published shim', async () => {
+    const { guidanceBin } = packagedFixture;
+    const listed = await execute(guidanceBin, ['list']);
+    expect(listed.stdout.trim().split('\n')).toEqual(BUNDLED_SKILLS);
+
+    const projectRoot = await temporaryRoot();
+    const subset = await execute(
+      guidanceBin,
+      ['install', '--client', 'claude', '--scope', 'project', '--skill', 'arch-explain-session'],
+      { cwd: projectRoot },
+    );
+    const skillsDirectory = join(projectRoot, '.claude', 'skills');
+    expect(subset.stdout).toBe(`Installed ${join(skillsDirectory, 'arch-explain-session')}\n`);
+    expect(await readdir(skillsDirectory)).toEqual(['arch-explain-session']);
+    expect(
+      await readFile(
+        join(skillsDirectory, 'arch-explain-session', 'references', 'layers.md'),
+        'utf8',
+      ),
+    ).toContain('Which layer is it?');
+
+    await expect(
+      execute(guidanceBin, ['install', '--client', 'claude', '--scope', 'project', '--skill'], {
+        cwd: projectRoot,
+      }),
+    ).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('Expected --skill') });
+    await expect(
+      execute(
+        guidanceBin,
+        ['install', '--client', 'claude', '--scope', 'project', '--skill', 'arch-missing'],
+        { cwd: projectRoot },
+      ),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining('Unknown Arch guidance skill'),
+    });
+    expect(await readdir(skillsDirectory)).toEqual(['arch-explain-session']);
+    for (const mistyped of [
+      ['--skills', 'arch-topology'],
+      ['--skill=arch-topology'],
+      ['--client', 'codex'],
+    ]) {
+      await expect(
+        execute(guidanceBin, ['install', '--client', 'claude', '--scope', 'project', ...mistyped], {
+          cwd: projectRoot,
+        }),
+      ).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringMatching(/Unexpected argument|Duplicate/),
+      });
+    }
+    expect(await readdir(skillsDirectory)).toEqual(['arch-explain-session']);
+
+    const removed = await execute(
+      guidanceBin,
+      ['uninstall', '--client', 'claude', '--scope', 'project'],
+      { cwd: projectRoot },
+    );
+    expect(removed.stdout).toBe(`Uninstalled ${join(skillsDirectory, 'arch-explain-session')}\n`);
+
+    await expect(
+      execute(guidanceBin, ['uninstall', '--client', 'claude', '--scope', 'project'], {
+        cwd: projectRoot,
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining('No Arch guidance is installed for claude/project'),
+    });
+
+    await execute(guidanceBin, ['install', '--client', 'codex', '--scope', 'project'], {
+      cwd: projectRoot,
+    });
+    const subsetRemoved = await execute(
+      guidanceBin,
+      [
+        'uninstall',
+        '--client',
+        'codex',
+        '--scope',
+        'project',
+        '--skill',
+        'arch-topology',
+        '--skill',
+        'arch-retired',
+      ],
+      { cwd: projectRoot },
+    );
+    const codexSkills = join(projectRoot, '.codex', 'skills');
+    expect(subsetRemoved.stdout).toBe(`Uninstalled ${join(codexSkills, 'arch-topology')}\n`);
+    expect(subsetRemoved.stderr).toBe(
+      `Skipped ${join(codexSkills, 'arch-retired')}: not installed\n`,
+    );
+    expect((await readdir(codexSkills)).sort()).toEqual(
+      BUNDLED_SKILLS.filter((skill) => skill !== 'arch-topology'),
+    );
+  }, 30_000);
 
   it('returns nonzero and leaves no skill on invalid CLI input', async () => {
     const { guidanceBin } = packagedFixture;

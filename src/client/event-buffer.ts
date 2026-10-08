@@ -6,6 +6,7 @@
  */
 
 import type { TraceEventWithId, TraceSearchFilter, TraceEventType } from '../types.js';
+import { isTraceWarningEvent, resolveTraceFailureEvent } from './trace-error-signal.js';
 
 export interface EventBufferRetention {
   maxSize: number;
@@ -104,20 +105,13 @@ export class EventBuffer {
       });
     }
 
-    // Filter by error presence
+    // Filter by error presence. ABLP-5772: an event's stored `isFailure`
+    // (FR-13) wins over the live rule.
     if (filter.hasError !== undefined) {
       if (filter.hasError) {
-        events = events.filter(
-          (e) =>
-            e.type === 'error' ||
-            (e.data && (e.data.error || e.data.errorType || e.data.errorMessage)),
-        );
+        events = events.filter((e) => resolveTraceFailureEvent(e));
       } else {
-        events = events.filter(
-          (e) =>
-            e.type !== 'error' &&
-            !(e.data && (e.data.error || e.data.errorType || e.data.errorMessage)),
-        );
+        events = events.filter((e) => !resolveTraceFailureEvent(e));
       }
     }
 
@@ -130,11 +124,13 @@ export class EventBuffer {
    * Get errors and warnings
    */
   getErrors(): TraceEventWithId[] {
+    // ABLP-5737: errors use the event store's rule (errorCode, errorMessage,
+    // top-level has_error, ...); escalations and warnings stay listed as before.
+    // ABLP-5747: handled conditions and superseded LLM attempts are not errors.
+    // ABLP-5772: the platform failure rule decides, preferring a stored
+    // `isFailure`; escalations stay listed.
     return this.buffer.filter(
-      (e) =>
-        e.type === 'error' ||
-        e.type === 'escalation' ||
-        (e.data && (e.data.error || e.data.errorType || e.data.warning)),
+      (e) => resolveTraceFailureEvent(e) || e.type === 'escalation' || isTraceWarningEvent(e),
     );
   }
 

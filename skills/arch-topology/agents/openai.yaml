@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Topology
+  short_description: Choose or review single-agent, flow and multi-agent topologies with call costs
+  default_prompt: Review this project's topology, show the model calls each routed turn costs, and recommend the smallest topology that meets our targets.

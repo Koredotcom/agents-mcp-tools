@@ -7,6 +7,12 @@
 import { z } from 'zod';
 import type { DebugContext } from './index.js';
 import {
+  isNonFailureTraceType,
+  isTraceWarningEvent,
+  resolveTraceFailureEvent,
+  type TraceFailureVerdictEvent,
+} from '../client/trace-error-signal.js';
+import {
   buildHistoricalTracesPath,
   makeEvidenceMetadata,
   makeRuntimeEvidenceMetadata,
@@ -34,6 +40,26 @@ export const legacyGetErrorsSchema = z.object({
 
 export type GetErrorsArgs = z.input<typeof getErrorsSchema>;
 
+type ErrorEventCategory = 'error' | 'escalation' | 'warning' | 'handled' | 'non_failure';
+
+/**
+ * ABLP-5772 (FR-9, FR-13): one classification for the live and historical
+ * paths. The platform failure rule decides what is an error, and a stored
+ * `isFailure` from a durable read wins over the live rule. Escalations stay
+ * listed as before. A non-failure the read returned anyway (for example a
+ * `system.error` row whose stored verdict is false, matched by the Runtime's
+ * outright-error `hasError` clause) is listed as a labelled non-failure;
+ * handled conditions and superseded attempts without a stored verdict are
+ * left out, as before.
+ */
+function classifyErrorEvent(event: TraceFailureVerdictEvent): ErrorEventCategory {
+  if (event.type === 'escalation') return 'escalation';
+  if (resolveTraceFailureEvent(event)) return 'error';
+  if (isTraceWarningEvent(event)) return 'warning';
+  if (typeof event.isFailure !== 'boolean' && isNonFailureTraceType(event.type)) return 'handled';
+  return 'non_failure';
+}
+
 export async function getErrors(args: GetErrorsArgs, ctx: DebugContext): Promise<string> {
   if ((args.source ?? 'live') === 'historical') {
     return getHistoricalErrors(args, ctx);
@@ -49,8 +75,10 @@ export async function getErrors(args: GetErrorsArgs, ctx: DebugContext): Promise
   const errors: unknown[] = [];
   const warnings: unknown[] = [];
   const escalations: unknown[] = [];
+  const nonFailures: unknown[] = [];
 
   for (const event of events) {
+    const isFailure = resolveTraceFailureEvent(event);
     const formatted = {
       id: event.id,
       type: event.type,
@@ -60,23 +88,24 @@ export async function getErrors(args: GetErrorsArgs, ctx: DebugContext): Promise
       errorType: event.data.errorType,
       stack: event.data.stack,
       context: event.data.context,
+      isFailure,
     };
 
-    if (event.type === 'error') {
+    const category = classifyErrorEvent(event);
+    if (category === 'error') {
       errors.push(formatted);
-    } else if (event.type === 'escalation') {
+    } else if (category === 'escalation') {
       escalations.push({
         ...formatted,
         priority: event.data.priority,
         reason: event.data.reason,
       });
-    } else if (event.data.warning) {
+    } else if (category === 'warning') {
       if (args.includeWarnings) {
         warnings.push(formatted);
       }
-    } else {
-      // Other error-like events
-      errors.push(formatted);
+    } else if (category === 'non_failure') {
+      nonFailures.push(formatted);
     }
   }
 
@@ -92,6 +121,7 @@ export async function getErrors(args: GetErrorsArgs, ctx: DebugContext): Promise
     errors,
     warnings: args.includeWarnings ? warnings : undefined,
     escalations,
+    ...(nonFailures.length > 0 ? { nonFailures } : {}),
   });
 }
 
@@ -128,14 +158,46 @@ async function getHistoricalErrors(args: GetErrorsArgs, ctx: DebugContext): Prom
     return JSON.stringify({ ...result, source: 'historical', ...(evidence ? { evidence } : {}) });
   }
 
-  const events = Array.isArray(result.body.traces) ? result.body.traces : [];
+  const events: unknown[] = Array.isArray(result.body.traces) ? [...result.body.traces] : [];
+  // ABLP-5747: the durable hasError filter matches failures only, so warnings
+  // need their own read when they are asked for.
+  let warningsUnavailable = false;
+  if (args.includeWarnings) {
+    const warningResult = await readRuntimeBounded(
+      ctx,
+      buildHistoricalTracesPath(args.projectId, args.sessionId, {
+        limit: 1000,
+        offset: 0,
+        types: 'warning',
+        source: 'durable',
+      }),
+    );
+    if (warningResult.success && Array.isArray(warningResult.body.traces)) {
+      const seen = new Set(events.map((event) => asRecord(event)?.id).filter(Boolean));
+      for (const warning of warningResult.body.traces) {
+        const id = asRecord(warning)?.id;
+        if (!id || !seen.has(id)) events.push(warning);
+      }
+    } else {
+      warningsUnavailable = true;
+    }
+  }
   const errors: unknown[] = [];
   const warnings: unknown[] = [];
   const escalations: unknown[] = [];
+  const nonFailures: unknown[] = [];
   for (const rawEvent of events) {
     const event = asRecord(rawEvent);
     if (!event) continue;
     const data = asRecord(event.data) ?? {};
+    const verdictInput: TraceFailureVerdictEvent = {
+      type: typeof event.type === 'string' ? event.type : '',
+      data,
+      hasError: event.hasError,
+      has_error: event.has_error,
+      error: event.error,
+      isFailure: event.isFailure,
+    };
     const formatted = {
       id: event.id ?? event.eventId,
       type: event.type,
@@ -145,14 +207,21 @@ async function getHistoricalErrors(args: GetErrorsArgs, ctx: DebugContext): Prom
       errorType: data.errorType,
       stack: data.stack,
       context: data.context,
+      // FR-13: the stored verdict when the Runtime returned one, else the rule.
+      isFailure: resolveTraceFailureEvent(verdictInput),
     };
-    if (event.type === 'escalation') {
+    const category = classifyErrorEvent(verdictInput);
+    if (category === 'escalation') {
       escalations.push({ ...formatted, priority: data.priority, reason: data.reason });
-    } else if (data.warning && args.includeWarnings) {
-      warnings.push(formatted);
-    } else {
+    } else if (category === 'error') {
       errors.push(formatted);
+    } else if (category === 'warning') {
+      // ABLP-5747: a warning is a warning whether or not warnings are shown.
+      if (args.includeWarnings) warnings.push(formatted);
+    } else if (category === 'non_failure') {
+      nonFailures.push(formatted);
     }
+    // 'handled': handled conditions and superseded attempts are not errors.
   }
   const runtimeMeta = asRecord(result.body._meta);
   return JSON.stringify({
@@ -167,7 +236,9 @@ async function getHistoricalErrors(args: GetErrorsArgs, ctx: DebugContext): Prom
     },
     errors,
     warnings: args.includeWarnings ? warnings : undefined,
+    ...(warningsUnavailable ? { warningsUnavailable: true } : {}),
     escalations,
+    ...(nonFailures.length > 0 ? { nonFailures } : {}),
     evidence: makeRuntimeEvidenceMetadata({
       body: result.body,
       fallbackSource: 'runtime.traces',

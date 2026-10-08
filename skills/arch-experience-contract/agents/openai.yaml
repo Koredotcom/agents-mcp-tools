@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Experience Contract
+  short_description: Set per-intent success, latency and model-call budgets before building
+  default_prompt: Draft the experience contract for this project with per-intent success definitions, latency targets and model-call budgets, marking each number measured or inferred.

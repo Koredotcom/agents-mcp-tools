@@ -5,6 +5,8 @@ import type { EvidenceCompleteness, EvidenceMetadata, HistoryDiagnostic } from '
 import { ResponseSizeLimitError } from '../utils/bounded-response.js';
 import { FetchError } from '../utils/fetch.js';
 import { resolveRuntimeOwnedPath } from '../utils/url.js';
+import { FAILURE_RULE_VERSION } from '../client/failure-verdict.generated.js';
+import { ARCH_MCP_LOG_PREFIX } from './persona.js';
 
 export const RUNTIME_DEBUG_READ_TIMEOUT_MS = 10_000;
 export const RUNTIME_DEBUG_READ_MAX_BYTES = 2 * 1024 * 1024;
@@ -200,6 +202,12 @@ export function makeRuntimeEvidenceMetadata(params: {
       meta.oldest_available_at,
   );
   const retention = readRetention(runtimeEvidence.retention ?? meta.retention);
+  // ABLP-5772 FR-13: a rule-version mismatch is reported, but it does not make
+  // the evidence partial — the stored verdicts the Runtime returned still win.
+  const ruleVersionWarning = failureRuleVersionMismatch(meta);
+  const reportedWarnings = ruleVersionWarning
+    ? mergeDiagnostics(warnings, [ruleVersionWarning])
+    : warnings;
 
   return makeEvidenceMetadata({
     source,
@@ -211,9 +219,46 @@ export function makeRuntimeEvidenceMetadata(params: {
     sourceChain,
     ...(oldestAvailableAt ? { oldestAvailableAt } : {}),
     ...(retention ? { retention } : {}),
-    ...(warnings.length ? { warnings } : {}),
+    ...(reportedWarnings.length ? { warnings: reportedWarnings } : {}),
     ...(errors.length ? { errors } : {}),
   });
+}
+
+const loggedRuleVersionMismatches = new Set<number>();
+
+/** Test seam: forget which Runtime versions were already logged. */
+export function resetFailureRuleVersionMismatchLog(): void {
+  loggedRuleVersionMismatches.clear();
+}
+
+/**
+ * ABLP-5772 FR-13: durable trace reads return `_meta.failureRuleVersion`, the
+ * failure rule version the Runtime judged with. When it differs from the
+ * version of this package's generated copy, the two can disagree on events
+ * that carry no stored `isFailure`, so the response says so (and the process
+ * logs it once per Runtime version). An older Runtime sends no version: that
+ * is not a mismatch, and its events are judged with the generated rule.
+ */
+export function failureRuleVersionMismatch(
+  meta: Record<string, unknown>,
+): HistoryDiagnostic | undefined {
+  const runtimeVersion = meta.failureRuleVersion;
+  if (
+    typeof runtimeVersion !== 'number' ||
+    !Number.isSafeInteger(runtimeVersion) ||
+    runtimeVersion === FAILURE_RULE_VERSION
+  ) {
+    return undefined;
+  }
+  const message =
+    `Runtime failure rule version ${runtimeVersion} differs from this package's version ` +
+    `${FAILURE_RULE_VERSION}. Stored isFailure verdicts are used as returned; events without ` +
+    "one are judged with this package's rule. Update @koreai/arch-mcp-tools or the Runtime so they match.";
+  if (!loggedRuleVersionMismatches.has(runtimeVersion)) {
+    loggedRuleVersionMismatches.add(runtimeVersion);
+    console.error(`${ARCH_MCP_LOG_PREFIX} ${message}`);
+  }
+  return { source: 'mcp-debug', code: 'FAILURE_RULE_VERSION_MISMATCH', message };
 }
 
 /**

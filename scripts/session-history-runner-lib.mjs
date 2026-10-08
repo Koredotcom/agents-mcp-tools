@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
@@ -277,6 +277,13 @@ export function buildSessionHistoryFixturePlan(config, nonce = randomBytes(8).to
   const startedAt = new Date(now.getTime() - 60_000);
   const mongoName = serviceContainerName(config, 'mongo');
   const keyHash = createHash('sha256').update(rawKey).digest('hex');
+  const failureVerdict = buildFailureVerdictMix(config, {
+    tenantId,
+    projectId,
+    sessionId,
+    nonce,
+    startedAt,
+  });
   const mongoScript = [
     `const d=db.getSiblingDB(${JSON.stringify(config.isolation.mongoDatabase)})`,
     `d.projects.insertOne(${JSON.stringify({
@@ -318,7 +325,8 @@ export function buildSessionHistoryFixturePlan(config, nonce = randomBytes(8).to
       status: 'completed',
       initiatedById: 'session-history-fixture',
       messageCount: 1,
-      traceEventCount: 1,
+      // The agent_exit row plus the E2E-7 canonical mix.
+      traceEventCount: 1 + failureVerdict.rows.length,
       startedAt,
       lastActivityAt: now,
       endedAt: now,
@@ -337,16 +345,181 @@ export function buildSessionHistoryFixturePlan(config, nonce = randomBytes(8).to
     category: 'agent',
     span_id: `history-span-${nonce}`,
     agent_name: 'HistoricalAgent',
-    timestamp: now.toISOString().replace('T', ' ').replace('Z', ''),
+    timestamp: clickHouseTimestamp(now),
     data: JSON.stringify({ completed: true, fixture: true }),
   };
   return {
-    fixture: { accessToken: rawKey, projectId, sessionId },
+    fixture: {
+      accessToken: rawKey,
+      projectId,
+      sessionId,
+      failureVerdict: failureVerdict.expectations,
+    },
     mongoCommand: ['docker', 'exec', mongoName, 'mongosh', '--quiet', '--eval', mongoScript],
     clickHouseUrl: `${config.runtimeBaseUrl.replace(/:\d+$/, `:${config.isolation.clickhouseHttpPort}`)}/?query=${encodeURIComponent(
       `INSERT INTO ${config.isolation.clickhouseDatabase}.platform_events_by_session FORMAT JSONEachRow`,
     )}`,
     trace,
+    failureVerdictRows: failureVerdict.rows,
+  };
+}
+
+function clickHouseTimestamp(date) {
+  return date.toISOString().replace('T', ' ').replace('Z', '');
+}
+
+/**
+ * ABLP-5772 E2E-7: the canonical event mix (test spec "The Canonical Event
+ * Mix"), raw-inserted unverdicted into `platform_events_by_session`. The
+ * runner's fixture inserter is the documented FR-4 exception, so these rows
+ * exercise the rule-version-1 fallback on the current Runtime and the live
+ * predicate in mcp-debug's generated lists on the prior one.
+ *
+ * - M1, M4t, M6, M8 are the 4 failures.
+ * - M2 (handled), M3 and M4a–c (superseded / exhausted attempts) are not, and
+ *   the Runtime's `hasError` listing leaves them out.
+ * - M5 is a `warning` runtime trace: listed through the warnings read,
+ *   labelled non-failure.
+ * - M7 is an escalation (`has_error = 0`): listed by the escalation clause,
+ *   labelled non-failure.
+ * - Current lane only: the frozen probe P0, `system.error` with
+ *   `has_error = 1`, `is_failure = 0`, `failure_rule_version = 1`. Its shape is
+ *   a failure under rule version 1, so it is listed only because the stored
+ *   value wins. The prior lane omits it: its schema has no verdict columns.
+ */
+export function buildFailureVerdictMix(
+  config,
+  { tenantId, projectId, sessionId, nonce, startedAt },
+) {
+  const nested = (extra = {}) => ({ error: { code: 'E_PROBE', details: ['a', 'b'] }, ...extra });
+  const specs = [
+    {
+      key: 'M1',
+      eventType: 'system.runtime_trace',
+      category: 'system',
+      hasError: 1,
+      data: nested({ _runtime_trace_type: 'llm_sdk_error', errorCode: 'rate_limited' }),
+      span: 's1',
+    },
+    {
+      key: 'M2',
+      eventType: 'agent.error.handled',
+      category: 'agent',
+      hasError: 1,
+      data: nested(),
+      span: 's2',
+    },
+    {
+      key: 'M3',
+      eventType: 'system.runtime_trace',
+      category: 'system',
+      hasError: 1,
+      data: nested({ _runtime_trace_type: 'llm_call_attempt' }),
+      span: 's3',
+    },
+    ...['M4a', 'M4b', 'M4c'].map((key) => ({
+      key,
+      eventType: 'system.runtime_trace',
+      category: 'system',
+      hasError: 1,
+      data: nested({ _runtime_trace_type: 'llm_call_attempt', attempt: key }),
+      span: 's4',
+      parentSpan: 's4p',
+    })),
+    {
+      key: 'M4t',
+      eventType: 'llm.call.failed',
+      category: 'llm',
+      hasError: 1,
+      data: nested({
+        model: 'gpt-probe',
+        request: { messages: [{ role: 'user', content: 'hi' }] },
+        response: { error: { status: 500, tags: ['upstream'] } },
+      }),
+      span: 's4p',
+    },
+    {
+      key: 'M5',
+      eventType: 'system.runtime_trace',
+      category: 'system',
+      hasError: 1,
+      data: nested({ _runtime_trace_type: 'warning' }),
+      span: 's5',
+    },
+    {
+      key: 'M6',
+      eventType: 'system.error',
+      category: 'system',
+      hasError: 1,
+      data: nested(),
+      span: 's6',
+    },
+    {
+      key: 'M7',
+      eventType: 'agent.escalated',
+      category: 'agent',
+      hasError: 0,
+      data: nested({ reason: 'customer_request' }),
+      span: 's7',
+    },
+    {
+      key: 'M8',
+      eventType: 'system.error',
+      category: 'system',
+      hasError: 1,
+      data: nested(),
+      span: 's8',
+    },
+    ...(config.lane === 'current'
+      ? [
+          {
+            key: 'P0',
+            eventType: 'system.error',
+            category: 'system',
+            hasError: 1,
+            data: nested(),
+            span: 's9',
+            frozen: true,
+          },
+        ]
+      : []),
+  ];
+  const traceId = `history-fv-trace-${nonce}`;
+  const eventIds = {};
+  const rows = specs.map((spec, index) => {
+    const eventId = `history-fv-${spec.key.toLowerCase()}-${nonce}`;
+    eventIds[spec.key] = eventId;
+    return {
+      tenant_id: tenantId,
+      project_id: projectId,
+      session_id: sessionId,
+      trace_id: traceId,
+      event_id: eventId,
+      event_seq: index + 2,
+      event_cursor: `history-fv-cursor-${spec.key.toLowerCase()}-${nonce}`,
+      event_type: spec.eventType,
+      category: spec.category,
+      span_id: `${spec.span}-${nonce}`,
+      parent_span_id: spec.parentSpan ? `${spec.parentSpan}-${nonce}` : '',
+      agent_name: 'HistoricalAgent',
+      // One second apart, inside the session's durable window.
+      timestamp: clickHouseTimestamp(new Date(startedAt.getTime() + 5_000 + index * 1_000)),
+      has_error: spec.hasError,
+      data: JSON.stringify(spec.data),
+      ...(spec.frozen ? { is_failure: 0, failure_rule_version: 1 } : {}),
+    };
+  });
+  return {
+    rows,
+    expectations: {
+      lane: config.lane,
+      eventIds,
+      failureIds: ['M1', 'M4t', 'M6', 'M8'].map((key) => eventIds[key]).sort(),
+      escalationId: eventIds.M7,
+      warningId: eventIds.M5,
+      notListedIds: ['M2', 'M3', 'M4a', 'M4b', 'M4c'].map((key) => eventIds[key]).sort(),
+      ...(eventIds.P0 ? { probeId: eventIds.P0 } : {}),
+    },
   };
 }
 
@@ -363,7 +536,9 @@ export async function provisionSessionHistoryFixture(config) {
       'X-ClickHouse-User': 'abl_admin',
       'X-ClickHouse-Key': 'arch_history_test',
     },
-    body: `${JSON.stringify(plan.trace)}\n`,
+    body: [plan.trace, ...plan.failureVerdictRows]
+      .map((row) => `${JSON.stringify(row)}\n`)
+      .join(''),
     signal: AbortSignal.timeout(Math.min(60_000, remainingLaneTime(config))),
   });
   if (!response.ok) {
@@ -455,6 +630,154 @@ export async function runBuiltMcpJourney(config, clientName, fixture) {
   } finally {
     await client.close();
   }
+}
+
+/** The diagnostic code mcp-debug attaches when the Runtime's rule version differs. */
+export const FAILURE_RULE_VERSION_MISMATCH = 'FAILURE_RULE_VERSION_MISMATCH';
+
+/**
+ * The failure rule version of the built mcp-debug's generated lists. Read from
+ * the build output the journey runs, so the proxy lane always injects a version
+ * that genuinely differs from the one under test.
+ */
+export async function readBuiltFailureRuleVersion() {
+  const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const generated = await import(
+    pathToFileURL(resolve(packageRoot, 'dist/src/client/failure-verdict.generated.js')).href
+  );
+  if (!Number.isSafeInteger(generated.FAILURE_RULE_VERSION))
+    throw new RunnerFailure('RULE_VERSION_UNREADABLE', 'Built FAILURE_RULE_VERSION is missing.');
+  return generated.FAILURE_RULE_VERSION;
+}
+
+/**
+ * ABLP-5772 E2E-7: call `debug_get_errors` (historical) through the built
+ * stdio server against `serverUrl` — the Runtime itself, or the D-8 proxy in
+ * front of it — and check the result against the canonical mix.
+ */
+export async function runFailureVerdictJourney(
+  config,
+  clientName,
+  fixture,
+  { serverUrl = config.runtimeBaseUrl, expectRuleVersionMismatch = false } = {},
+) {
+  const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const { accessToken: token, projectId, sessionId, failureVerdict } = fixture ?? {};
+  if (!token || !projectId || !sessionId || !failureVerdict)
+    throw new RunnerFailure(
+      'JOURNEY_FIXTURE_REQUIRED',
+      'A provisioned failure-verdict fixture is required.',
+    );
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [resolve(packageRoot, 'dist/bin/mcp-debug.js')],
+    env: { ...process.env },
+    stderr: 'pipe',
+  });
+  const client = new Client({ name: clientName, version: '1.0.0' });
+  try {
+    await client.connect(transport, laneRequestOptions(config));
+    await client.callTool(
+      { name: 'platform_connect', arguments: { serverUrl, authToken: token } },
+      undefined,
+      laneRequestOptions(config),
+    );
+    const result = await client.callTool(
+      {
+        name: 'debug_get_errors',
+        arguments: { source: 'historical', projectId, sessionId, includeWarnings: true },
+      },
+      undefined,
+      laneRequestOptions(config),
+    );
+    const body = textBody(result);
+    assertFailureVerdictErrors(body, failureVerdict, { expectRuleVersionMismatch });
+    return body;
+  } finally {
+    await client.close();
+  }
+}
+
+function idsOf(entries) {
+  return (Array.isArray(entries) ? entries : []).map((entry) => String(entry?.id ?? '')).sort();
+}
+
+function findEntry(entries, id) {
+  return (Array.isArray(entries) ? entries : []).find((entry) => entry?.id === id);
+}
+
+/**
+ * The E2E-7 expectations (test spec), as a pure check over the
+ * `debug_get_errors` body:
+ *
+ * - every lane: the errors are exactly the 4 failure ids, each `isFailure:
+ *   true`, and none of the handled/superseded rows is listed anywhere;
+ * - current: the frozen probe is listed as a labelled non-failure (the stored
+ *   value wins), M7 as a non-failure escalation and M5 as a non-failure
+ *   warning;
+ * - prior: no probe row exists, and the 4 come from mcp-debug's own rule; M7
+ *   and M5, if the prior Runtime returns them, are still non-failures;
+ * - the rule-version mismatch warning appears exactly when expected.
+ */
+export function assertFailureVerdictErrors(
+  body,
+  expectations,
+  { expectRuleVersionMismatch = false } = {},
+) {
+  const fail = (code, message) => {
+    throw new RunnerFailure(code, `${message} Body: ${JSON.stringify(body).slice(0, 1024)}`);
+  };
+  if (!record(body) || body.success !== true || body.source !== 'historical')
+    fail('ERRORS_CALL_FAILED', 'debug_get_errors (historical) did not succeed.');
+
+  const errorIds = idsOf(body.errors);
+  if (JSON.stringify(errorIds) !== JSON.stringify([...expectations.failureIds].sort()))
+    fail(
+      'FAILURE_IDS_MISMATCH',
+      `Expected exactly the 4 failure ids, got ${JSON.stringify(errorIds)}.`,
+    );
+  if (body.errors.some((entry) => entry?.isFailure !== true))
+    fail('FAILURE_LABEL_MISMATCH', 'Every listed error must carry isFailure: true.');
+
+  const buckets = [body.errors, body.warnings, body.escalations, body.nonFailures];
+  const listed = new Set(buckets.flatMap(idsOf));
+  const leaked = expectations.notListedIds.filter((id) => listed.has(id));
+  if (leaked.length)
+    fail(
+      'NON_FAILURE_LISTED',
+      `Handled or superseded rows were listed: ${JSON.stringify(leaked)}.`,
+    );
+
+  const nonFailure = (bucket, id, label, required) => {
+    const entry = findEntry(bucket, id);
+    if (!entry) {
+      if (required) fail('NON_FAILURE_MISSING', `${label} ${id} must be listed.`);
+      return;
+    }
+    if (entry.isFailure !== false)
+      fail('NON_FAILURE_LABEL_MISMATCH', `${label} ${id} must be labelled isFailure: false.`);
+  };
+  const current = expectations.lane === 'current';
+  nonFailure(body.escalations, expectations.escalationId, 'Escalation M7', current);
+  nonFailure(body.warnings, expectations.warningId, 'Warning M5', current);
+  if (current) {
+    if (!expectations.probeId) fail('PROBE_EXPECTED', 'The current lane seeds the frozen probe.');
+    nonFailure(body.nonFailures, expectations.probeId, 'Frozen probe P0', true);
+  } else if ([...listed].some((id) => id.startsWith('history-fv-p0-'))) {
+    fail('PROBE_UNEXPECTED', 'The prior lane seeds no frozen probe.');
+  }
+
+  const warningCodes = (Array.isArray(body.evidence?.warnings) ? body.evidence.warnings : []).map(
+    (warning) => warning?.code,
+  );
+  const mismatchReported = warningCodes.includes(FAILURE_RULE_VERSION_MISMATCH);
+  if (mismatchReported !== expectRuleVersionMismatch)
+    fail(
+      'RULE_VERSION_WARNING_MISMATCH',
+      expectRuleVersionMismatch
+        ? 'The proxied Runtime version must produce the rule-version mismatch warning.'
+        : 'No rule-version mismatch warning is expected.',
+    );
 }
 
 export function remainingLaneTime(config, now = Date.now()) {

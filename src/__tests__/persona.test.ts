@@ -60,6 +60,7 @@ describe('Arch MCP persona', () => {
     const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
 
     expect(readme).toContain('## Tools');
+    expect(readme).toContain('## `1.8.0` release');
     expect(readme).toContain('## `1.7.0` release');
     expect(readme).toContain('## `1.6.0` release');
     expect(readme).toContain('## `1.5.1` release');

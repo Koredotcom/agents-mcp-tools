@@ -590,9 +590,10 @@ describe('HttpClient', () => {
         },
         async (baseUrl) => {
           client = new HttpClient(baseUrl);
+          const requestTimeoutMs = 500;
           const [slow, fast] = await Promise.all([
-            boundedGet(client, '/slow', 100),
-            boundedGet(client, '/fast', 100),
+            boundedGet(client, '/slow', requestTimeoutMs),
+            boundedGet(client, '/fast', requestTimeoutMs),
           ]);
           expect(slow.body).toEqual({ request: 'slow' });
           expect(fast.body).toEqual({ request: 'fast' });

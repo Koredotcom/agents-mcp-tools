@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Release Check
+  short_description: Lint, validate, compare evals and walk the pre-ship checklist before release
+  default_prompt: Check whether this project is ready to ship, run lint, package validation and an eval compare against the last release, and walk the pre-ship checklist with evidence.

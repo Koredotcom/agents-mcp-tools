@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Workflow Design
+  short_description: Design, version, call and debug workflows and workflow-backed agent tools
+  default_prompt: Review how this agent calls its workflows, check the live versions and recent executions, and recommend fixes to the call contract.

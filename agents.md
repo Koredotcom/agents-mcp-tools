@@ -1,5 +1,12 @@
 # packages/mcp-debug — Agent Learnings
 
+## 2026-10-08 — Guidance ships as a skill set, installed all-or-nothing (ABLP-6025)
+
+**Category**: guidance | skills | installer | compatibility
+**Learning**: `skills/` holds one directory per skill; `listBundledSkills` discovers every directory with a `SKILL.md`, and each skill gets its own hash-owned `.arch-mcp-guidance.json`. `installAllGuidance` plans every skill before the first write and removes skills it wrote if a later write fails; `uninstallAllGuidance` validates every Arch-owned skill before removing any; by default it also covers Arch-owned skills a newer package no longer bundles, and it skips (and reports) same-named directories without an Arch manifest instead of failing. The CLI rejects unknown or `--flag=value` arguments, because an ignored `--skill` typo would widen the command to every skill. That keeps the packaged "every failure is non-mutating" contract for the whole set. Re-running `install` upgrades an earlier version's skill in place only when its owned files are unchanged, its client/scope match, and the directory holds no files Arch did not install; the old copy is kept in a sibling backup until every skill in the call is written. Uninstall tolerates owned files that are already missing, so an interrupted uninstall can be re-run. The single-skill `installGuidance`/`uninstallGuidance` API stays, defaulting to `arch-platform`, and manifest file keys sort by code point so existing `arch-platform` manifests keep their shape. Skill content ships in a public npm package: no customer names, incident identifiers or Jira keys (guarded by `guidance-skill-set.test.ts`).
+**Files**: `src/guidance-installer.ts`, `bin/arch-mcp-guidance.ts`, `skills/arch-*/`, `src/__tests__/guidance-skill-set.test.ts`, `src/__tests__/guidance-package.e2e.test.ts`
+**Impact**: Add a skill by adding `skills/<name>/SKILL.md` (frontmatter `name` equal to the directory), `agents/openai.yaml` and optional `references/`; update `EXPECTED_SKILLS` in both guidance tests and route to it from `arch-agent-guide`. Keep every task skill's `## Output contract` and glossary requirement. The set covers the router, explain-session, experience-contract, topology, context-budget, latency-cost, voice-design (with a preview-features reference), eval-catalog (with a comprehensive-evals reference), release-check, tool-design, workflow-design and knowledge-search.
+
 ## 2026-09-24 — Direct project resources are distinct from package import
 
 **Category**: MCP | authoring | compatibility | feedback
@@ -826,3 +833,9 @@ project while the ID changes another. The KB detail response uses `knowledgeBase
 uses `index`. This adds one read to an ID action, so keep calls targeted and preserve 429 responses
 without a hidden retry. Verify both a matching live project and a second same-tenant project's
 ID mismatch through the installed stdio MCP.
+
+## Failure verdict (ABLP-5772)
+
+- **The failure lists are generated, never hand-edited.** Regenerate with `pnpm --filter @koreai/arch-mcp-tools failure-verdict`. `failure-verdict:check` covers the TS module and the rule-table fixture copy. The package name is `@koreai/arch-mcp-tools`, not `@agent-platform/mcp-debug`.
+- **Every failure consumer resolves a stored `isFailure` first** (`resolveTraceFailureEvent`): `get_errors`, the event buffer and session analysis. A rule-version mismatch becomes an `evidence.warnings` entry with code `FAILURE_RULE_VERSION_MISMATCH`, reported in `makeRuntimeEvidenceMetadata`.
+- **The D-8 version proxy lives in `scripts/`, which is never published.** It must tunnel upgrades, because `platform_connect` opens a WebSocket. The session-history runner's containers have no memory caps; see ABLP-5778.

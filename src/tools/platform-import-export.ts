@@ -18,13 +18,17 @@ import { z } from 'zod';
 import type { DebugContext } from './index.js';
 import { fetchWithTimeout } from '../utils/fetch.js';
 import { validatePathParam } from '../utils/validate.js';
-import { sanitizeResponse } from '../utils/sanitize.js';
+import {
+  containsHighConfidenceSecretText,
+  sanitizeResponse,
+  type SanitizerPolicy,
+} from '../utils/sanitize.js';
 import { loadPackageFiles, readPackageFilesFromData } from '../utils/package-files.js';
 import { buildUpstreamErrorMessage } from './upstream-error-detail.js';
 import {
   buildStudioHeaders,
-  deriveStudioUrl,
   readResponseBody,
+  resolveStudioBaseUrl,
   type StudioApiDependencies,
 } from '../utils/studio-api.js';
 
@@ -32,10 +36,61 @@ import {
 // SCHEMA
 // =============================================================================
 
+const importFileMapSchema = z
+  .record(z.string())
+  .describe('Relative path -> UTF-8 file content map.');
+const importBindingTargetSchema = z
+  .object({
+    indexId: z.string().optional(),
+    workflowId: z.string().optional(),
+    workflowVersion: z.string().optional(),
+    triggerId: z.string().optional(),
+    authProfileId: z.string().optional(),
+    externalAgentId: z.string().optional(),
+    externalAgentName: z.string().optional(),
+    modelId: z.string().optional(),
+    tenantModelId: z.string().optional(),
+  })
+  .passthrough();
+const importRequestOptionsSchema = z
+  .object({
+    files: importFileMapSchema.optional(),
+    layers: z.array(z.string()).optional(),
+    excludedLayers: z.array(z.string()).optional(),
+    importMode: z.enum(['compatibility', 'strict']).optional(),
+    bindingResolutions: z
+      .record(
+        z
+          .object({
+            action: z.literal('map_existing'),
+            target: importBindingTargetSchema.optional(),
+          })
+          .passthrough(),
+      )
+      .optional(),
+    authProfileMapping: z.record(z.string()).optional(),
+    portabilityOptions: z
+      .object({
+        adaptToTargetEnvironment: z.boolean().optional(),
+        normalizeEvalReferences: z.boolean().optional(),
+        repairPortableToolBindings: z.boolean().optional(),
+        runPostImportValidation: z.boolean().optional(),
+        omitKnowledgeBaseSources: z.boolean().optional(),
+      })
+      .passthrough()
+      .optional(),
+    conflictBaseFiles: importFileMapSchema.optional(),
+    conflictResolutions: importFileMapSchema.optional(),
+    clientOperationId: z.string().optional(),
+    deleteUnmatched: z.boolean().optional(),
+  })
+  .passthrough()
+  .describe('Import request options accepted by Studio import preview/apply.');
+
 export const platformImportExportSchema = z.object({
   action: z.enum(['export_preview', 'export', 'import_preview', 'import']),
   projectId: z.string().describe('Project ID'),
-  data: z.record(z.unknown()).optional().describe('Import data (for import_preview, import)'),
+  data: importRequestOptionsSchema.optional().describe('Import data (for import_preview, import)'),
   path: z
     .string()
     .optional()
@@ -70,6 +125,14 @@ export const platformImportExportSchema = z.object({
 
 type PlatformImportExportArgs = z.infer<typeof platformImportExportSchema>;
 
+export const PROJECT_EXPORT_SANITIZER_POLICY: SanitizerPolicy = Object.freeze({
+  // Export file bodies are already serialized artifacts. Sanitizing individual
+  // string leaves can corrupt JSON/YAML/DSL; unsafe files are removed before
+  // this policy is applied.
+  preserveStringAtPath: (path: string) => path.includes('.files.') || path.startsWith('files.'),
+  sanitizeStringAtPath: (value: string) => value,
+});
+
 const defaultPlatformImportExportDependencies: StudioApiDependencies = {
   fetchWithTimeout,
 };
@@ -80,6 +143,17 @@ const defaultPlatformImportExportDependencies: StudioApiDependencies = {
 
 function success(data: unknown): string {
   return JSON.stringify({ success: true, data: sanitizeResponse(data) }, null, 2);
+}
+
+function exportSuccess(data: unknown): string {
+  return JSON.stringify(
+    {
+      success: true,
+      data: sanitizeResponse(withholdUnsafeExportFiles(data), PROJECT_EXPORT_SANITIZER_POLICY),
+    },
+    null,
+    2,
+  );
 }
 
 function error(message: string, hint?: string): string {
@@ -162,6 +236,180 @@ function getRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+interface WithheldExportFile {
+  path: string;
+  reason: 'high_confidence_secret';
+}
+
+interface IncompleteExportMarker {
+  status: 'incomplete';
+  withheldFiles: WithheldExportFile[];
+}
+
+function collectWithheldExportFiles(value: unknown): WithheldExportFile[] {
+  if (!Array.isArray(value)) return [];
+  const byPath = new Map<string, WithheldExportFile>();
+  for (const entry of value) {
+    const record = getRecord(entry);
+    const path = record?.path;
+    const reason = record?.reason;
+    if (typeof path === 'string' && path.trim().length > 0 && reason === 'high_confidence_secret') {
+      byPath.set(path, { path, reason });
+    }
+  }
+  return [...byPath.values()].sort((left, right) => left.path.localeCompare(right.path));
+}
+
+function incompleteExportMarker(files: WithheldExportFile[]): IncompleteExportMarker {
+  return { status: 'incomplete', withheldFiles: files };
+}
+
+function markManifestIncomplete(manifest: unknown, withheldFiles: WithheldExportFile[]): unknown {
+  const record = getRecord(manifest);
+  if (!record) return manifest;
+  const metadata = getRecord(record.metadata) ?? {};
+  return {
+    ...record,
+    metadata: {
+      ...metadata,
+      portability: {
+        status: 'incomplete',
+        withheld_files: withheldFiles,
+      },
+    },
+  };
+}
+
+function markManifestFileIncomplete(content: string, withheldFiles: WithheldExportFile[]): string {
+  try {
+    const parsed: unknown = JSON.parse(content);
+    const record = getRecord(parsed);
+    if (!record || record.format_version !== '2.0') return content;
+    return JSON.stringify(markManifestIncomplete(record, withheldFiles), null, 2);
+  } catch {
+    return content;
+  }
+}
+
+function withholdUnsafeExportFiles(value: unknown): unknown {
+  const record = getRecord(value);
+  if (!record || !getRecord(record.files)) return value;
+
+  const files = getRecord(record.files)!;
+  const safeFiles: Record<string, string> = {};
+  const withheldByPath = new Map<string, WithheldExportFile>();
+  if (Array.isArray(record.withheldFiles)) {
+    for (const entry of record.withheldFiles) {
+      const entryRecord = getRecord(entry);
+      const path = entryRecord?.path;
+      const reason = entryRecord?.reason;
+      if (
+        typeof path === 'string' &&
+        path.trim().length > 0 &&
+        reason === 'high_confidence_secret'
+      ) {
+        withheldByPath.set(path, { path, reason });
+      }
+    }
+  }
+
+  for (const [path, content] of Object.entries(files)) {
+    if (typeof content !== 'string') {
+      continue;
+    }
+    if (containsHighConfidenceSecretText(content)) {
+      if (!withheldByPath.has(path)) {
+        withheldByPath.set(path, {
+          path,
+          reason: 'high_confidence_secret',
+        });
+      }
+      continue;
+    }
+    safeFiles[path] = content;
+  }
+
+  const withheldFiles = [...withheldByPath.values()].sort((left, right) =>
+    left.path.localeCompare(right.path),
+  );
+  if (withheldFiles.length === 0) {
+    return { ...record, files: safeFiles };
+  }
+
+  const markedFiles = {
+    ...safeFiles,
+    ...(typeof safeFiles['project.json'] === 'string'
+      ? { 'project.json': markManifestFileIncomplete(safeFiles['project.json'], withheldFiles) }
+      : {}),
+  };
+
+  return {
+    ...record,
+    files: markedFiles,
+    withheldFiles,
+    exportIntegrity: incompleteExportMarker(withheldFiles),
+    ...(record.manifest !== undefined
+      ? { manifest: markManifestIncomplete(record.manifest, withheldFiles) }
+      : {}),
+  };
+}
+
+function readIncompleteExportMarker(
+  payload: Record<string, unknown>,
+): IncompleteExportMarker | null {
+  const directFiles = collectWithheldExportFiles(payload.withheldFiles);
+  const integrity = getRecord(payload.exportIntegrity);
+  const integrityFiles = collectWithheldExportFiles(integrity?.withheldFiles);
+  const manifest = getRecord(payload.manifest);
+  const manifestMetadata = getRecord(manifest?.metadata);
+  const portability = getRecord(manifestMetadata?.portability);
+  const manifestFiles = collectWithheldExportFiles(portability?.withheld_files);
+
+  let fileMarkerFiles: WithheldExportFile[] = [];
+  const files = getRecord(payload.files);
+  const projectJson = files?.['project.json'];
+  if (typeof projectJson === 'string') {
+    try {
+      const project = getRecord(JSON.parse(projectJson));
+      const projectMetadata = getRecord(project?.metadata);
+      const projectPortability = getRecord(projectMetadata?.portability);
+      fileMarkerFiles = collectWithheldExportFiles(projectPortability?.withheld_files);
+    } catch {
+      // The Studio import path reports malformed project.json. This boundary
+      // only inspects a valid marker when one is present.
+    }
+  }
+
+  const filesByPath = new Map<string, WithheldExportFile>();
+  for (const entry of [...directFiles, ...integrityFiles, ...manifestFiles, ...fileMarkerFiles]) {
+    filesByPath.set(entry.path, entry);
+  }
+  const filesFound = [...filesByPath.values()].sort((left, right) =>
+    left.path.localeCompare(right.path),
+  );
+  const hasIncompleteStatus =
+    integrity?.status === 'incomplete' || portability?.status === 'incomplete';
+  return hasIncompleteStatus || filesFound.length > 0 ? incompleteExportMarker(filesFound) : null;
+}
+
+function incompleteExportResponse(marker: IncompleteExportMarker): string {
+  const paths = marker.withheldFiles.map((entry) => entry.path).join(', ');
+  return JSON.stringify(
+    {
+      success: false,
+      status: 400,
+      error: {
+        code: 'INCOMPLETE_EXPORT_WITHHELD_FILES',
+        message: `Import refused because the export is incomplete; restore or replace the withheld file(s) before retrying: ${paths || 'the marked export files'}.`,
+      },
+      requiresResolution: true,
+      withheldFiles: marker.withheldFiles,
+    },
+    null,
+    2,
+  );
 }
 
 function readPreviewEnvelope(body: unknown): {
@@ -426,7 +674,7 @@ export async function platformImportExport(
 ): Promise<string> {
   const { action, projectId, data, confirm } = args;
   const safeProjectId = validatePathParam(projectId, 'projectId');
-  const studioBase = deriveStudioUrl(ctx.httpClient.getBaseUrl());
+  const studioBase = resolveStudioBaseUrl(ctx);
   const headers = buildStudioHeaders(ctx, studioBase);
   const basePath = `${studioBase}/api/projects/${safeProjectId}`;
 
@@ -460,7 +708,7 @@ export async function platformImportExport(
           return requestFailed(response, 'GET', endpointPath);
         }
         const result = await parseJsonResponse(response);
-        return success(result);
+        return exportSuccess(result);
       }
 
       // ----- IMPORT PREVIEW -----
@@ -469,6 +717,8 @@ export async function platformImportExport(
           return error('data, path, or files is required for the "import_preview" action.');
         }
         const { payload, warnings, source } = await buildImportPayload(args);
+        const incompleteMarker = readIncompleteExportMarker(payload);
+        if (incompleteMarker) return incompleteExportResponse(incompleteMarker);
         const endpointPath = `/api/projects/${safeProjectId}/import/preview`;
         const response = await dependencies.fetchWithTimeout(
           `${basePath}/import/preview`,
@@ -503,6 +753,8 @@ export async function platformImportExport(
           });
         }
         const { payload, warnings, source } = await buildImportPayload(args);
+        const incompleteMarker = readIncompleteExportMarker(payload);
+        if (incompleteMarker) return incompleteExportResponse(incompleteMarker);
         const acknowledgement = await addAutomaticAcknowledgements({
           basePath,
           headers,

@@ -14,6 +14,7 @@ import {
   makeRuntimeFailureEvidence,
   readRuntimeBounded,
 } from './historical-runtime.js';
+import { resolveTraceFailureEvent } from '../client/trace-error-signal.js';
 
 // =============================================================================
 // SCHEMA
@@ -303,7 +304,9 @@ export function analyzeTraces(traces: TraceEventWithId[], state?: AgentState): A
 
     if (trace.type === 'llm_call') analysis.summary.llmCalls++;
     if (trace.type === 'tool_call') analysis.summary.toolCalls++;
-    if (trace.type === 'error') analysis.summary.errors++;
+    // ABLP-5747/5772: the same failure rule as the historical (runtime)
+    // analysis; a stored per-event verdict wins (FR-13).
+    if (resolveTraceFailureEvent(trace)) analysis.summary.errors++;
   }
 
   // Calculate duration
@@ -384,7 +387,7 @@ export function analyzeTraces(traces: TraceEventWithId[], state?: AgentState): A
   }
 
   // Issue: Errors present
-  const errorEvents = traces.filter((t) => t.type === 'error');
+  const errorEvents = traces.filter((t) => resolveTraceFailureEvent(t));
   for (const error of errorEvents) {
     const errorMsg = (error.data as { message?: string })?.message || 'Unknown error';
     analysis.issues.push({

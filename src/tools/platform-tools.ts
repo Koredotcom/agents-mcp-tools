@@ -14,6 +14,11 @@ import { buildStudioHeaders, deriveStudioUrl } from '../utils/studio-api.js';
 import { fetchWithTimeout } from '../utils/fetch.js';
 import { validatePathParam } from '../utils/validate.js';
 import { findSensitiveFieldPath, sanitizeResponse } from '../utils/sanitize.js';
+import {
+  DSL_SOURCE_SANITIZER_POLICY,
+  findRedactedCredentialPath,
+  redactedCredentialWriteError,
+} from '../utils/dsl-source.js';
 
 // =============================================================================
 // SCHEMA
@@ -81,7 +86,12 @@ const defaultPlatformToolsDependencies: PlatformToolsDependencies = {
 // =============================================================================
 
 function success(data: unknown): string {
-  return JSON.stringify({ success: true, data: sanitizeResponse(data) });
+  // Tool DSL is redacted as source: template references and syntax survive, so a
+  // tool fetched here can be saved back without corrupting its headers.
+  return JSON.stringify({
+    success: true,
+    data: sanitizeResponse(data, DSL_SOURCE_SANITIZER_POLICY),
+  });
 }
 
 function error(message: string, hint?: string): string {
@@ -153,7 +163,15 @@ export async function platformTools(
 
       // ----- CREATE -----
       case 'create': {
-        const unsafePath = findSensitiveFieldPath({ name, type, definition });
+        const maskedPath = findRedactedCredentialPath({ name, type, definition });
+        if (maskedPath) {
+          return error(redactedCredentialWriteError(maskedPath));
+        }
+        const unsafePath = findSensitiveFieldPath(
+          { name, type, definition },
+          '',
+          DSL_SOURCE_SANITIZER_POLICY,
+        );
         if (unsafePath) {
           return error(`Raw credential field "${unsafePath}" is not allowed in MCP arguments.`);
         }
@@ -184,7 +202,15 @@ export async function platformTools(
           return error('toolId is required for the "update" action.');
         }
         const safeToolId = validatePathParam(toolId, 'toolId');
-        const unsafePath = findSensitiveFieldPath({ name, definition });
+        const maskedPath = findRedactedCredentialPath({ name, definition });
+        if (maskedPath) {
+          return error(redactedCredentialWriteError(maskedPath));
+        }
+        const unsafePath = findSensitiveFieldPath(
+          { name, definition },
+          '',
+          DSL_SOURCE_SANITIZER_POLICY,
+        );
         if (unsafePath) {
           return error(`Raw credential field "${unsafePath}" is not allowed in MCP arguments.`);
         }

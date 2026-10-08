@@ -17,10 +17,20 @@ import { validatePathParam } from '../utils/validate.js';
 const bodySchema = z.record(z.unknown()).optional();
 
 export const platformArchAutoLoopSchema = z.object({
-  action: z.enum(['list', 'create', 'get', 'list_proposals', 'execute_action', 'record_decision']),
+  action: z.enum([
+    'list',
+    'create',
+    'get',
+    'list_proposals',
+    'set_approval_mode',
+    'execute_action',
+    'record_decision',
+  ]),
   projectId: z.string().describe('Project ID'),
   runId: z.string().optional().describe('Arch Auto Loop run ID for run-scoped actions'),
-  body: bodySchema.describe('Request body for create, execute_action, or record_decision'),
+  body: bodySchema.describe(
+    'Request body. create: {sourceEvalSetId|sourceEvalRunId, approvalMode?: autopilot|copilot|advisor, config?}. set_approval_mode: {approvalMode}. execute_action / record_decision: the Studio action or decision body.',
+  ),
 });
 
 /** Frozen schema used only by the legacy-v1 discovery profile. */
@@ -53,6 +63,17 @@ export async function platformArchAutoLoop(
           `${basePath}/${requireId(args.runId, 'runId')}`,
           undefined,
           dependencies,
+        );
+      case 'set_approval_mode':
+        // Changes what a live run may apply without approval; never creates or
+        // supersedes a run (the create action does on a source mismatch).
+        return studioRequest(
+          ctx,
+          'PATCH',
+          `${basePath}/${requireId(args.runId, 'runId')}/approval-mode`,
+          args.body ?? {},
+          dependencies,
+          60_000,
         );
       case 'list_proposals':
         // Repair proposals carry the gate results that explain why a candidate
@@ -97,7 +118,7 @@ function requireId(value: string | undefined, name: string): string {
 
 async function studioRequest(
   ctx: DebugContext,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PATCH',
   path: string,
   body: unknown,
   dependencies?: StudioApiDependencies,

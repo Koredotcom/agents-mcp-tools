@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Knowledge and Search
+  short_description: Set up, tune, test and debug SearchAI knowledge bases used by agents
+  default_prompt: Check why this knowledge-base answer was wrong, show what was searched and retrieved, and recommend the setting or ingestion change that fixes it.

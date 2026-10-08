@@ -462,7 +462,7 @@ Availability gates, in order:
 1. Global emergency switch: if blocked, Agent Tables is intentionally off for the runtime.
 2. Infrastructure: Agent Tables exists only when the runtime has Postgres data and DDL connections configured. Do not surface connection strings.
 3. Tenant/project config: the tenant entitlement and project overrides must resolve to enabled.
-4. Environment tier: direct deployed table-tool calls require production. Studio debug uses an isolated synthetic overlay; workflow-invoked table tools use production context.
+4. Environment: never blocks. Dev, staging, and production deployments, and the public Tools API calling into any of them, read and write the same production rows, so a write through a dev deployment changes production data. Only Studio debug and eval/synthetic sessions are isolated, each in its own per-session overlay. Table schemas exist only in the production catalog.
 
 Storage model:
 - The physical store is a fixed at_* schema; a user table is catalog metadata plus rows.

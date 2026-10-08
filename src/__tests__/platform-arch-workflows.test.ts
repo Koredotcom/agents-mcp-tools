@@ -298,6 +298,36 @@ describe('platform Arch workflow MCP exposure', () => {
     });
   });
 
+  it("changes a live Auto Loop run's approval mode through the dedicated PATCH route", async () => {
+    const fetchRecorder = createFetchRecorder(
+      jsonResponse({ run: { id: 'run_123', approvalMode: 'advisor' } }),
+    );
+
+    const raw = await platformArchAutoLoop(
+      {
+        action: 'set_approval_mode',
+        projectId: 'proj_123',
+        runId: 'run_123',
+        body: { approvalMode: 'advisor' },
+      },
+      createContext('https://agents-dev.kore.ai'),
+      fetchRecorder.dependencies,
+    );
+
+    expect(fetchRecorder.calls[0]).toMatchObject({
+      url: 'https://agents-dev.kore.ai/api/projects/proj_123/arch-auto-loop/runs/run_123/approval-mode',
+      options: { method: 'PATCH', headers: studioHeaders() },
+      timeoutMs: 60_000,
+    });
+    expect(JSON.parse(String(fetchRecorder.calls[0]?.options.body))).toEqual({
+      approvalMode: 'advisor',
+    });
+    expect(JSON.parse(raw)).toMatchObject({
+      success: true,
+      data: { run: { approvalMode: 'advisor' } },
+    });
+  });
+
   it('lists Auto Loop repair proposals with their gate results for a run', async () => {
     const fetchRecorder = createFetchRecorder(
       jsonResponse({

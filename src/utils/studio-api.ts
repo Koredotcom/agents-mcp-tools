@@ -44,6 +44,11 @@ function explicitStudioUrl(ctx: DebugContext): string | undefined {
   return (ctx as SplitPortDebugContext).studioBaseUrl;
 }
 
+/** Resolve the Studio origin while honoring an explicitly split test/dev setup. */
+export function resolveStudioBaseUrl(ctx: DebugContext): string {
+  return explicitStudioUrl(ctx) ?? deriveStudioUrl(ctx.httpClient.getBaseUrl());
+}
+
 export function deriveStudioUrl(runtimeBaseUrl: string): string {
   try {
     const url = new URL(runtimeBaseUrl);
@@ -57,8 +62,7 @@ export function deriveStudioUrl(runtimeBaseUrl: string): string {
 }
 
 export function buildStudioHeaders(ctx: DebugContext, studioBase?: string): Record<string, string> {
-  const resolvedStudioBase =
-    studioBase ?? explicitStudioUrl(ctx) ?? deriveStudioUrl(ctx.httpClient.getBaseUrl());
+  const resolvedStudioBase = studioBase ?? resolveStudioBaseUrl(ctx);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Origin: resolvedStudioBase,
@@ -158,7 +162,7 @@ export async function requestStudioJson(
   },
   dependencies: StudioApiDependencies = defaultStudioApiDependencies,
 ): Promise<StudioApiResult> {
-  const studioBase = explicitStudioUrl(ctx) ?? deriveStudioUrl(ctx.httpClient.getBaseUrl());
+  const studioBase = resolveStudioBaseUrl(ctx);
   const headers = buildStudioHeaders(ctx, studioBase);
   Object.assign(headers, input.headers);
   const init: RequestInit = {

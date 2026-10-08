@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { platformImportExport } from '../tools/platform-import-export.js';
+import { effectiveInputSchema, getTool } from '../tools/index.js';
 import type { DebugContext } from '../tools/index.js';
 import type { StudioApiDependencies } from '../utils/studio-api.js';
 
@@ -22,6 +23,26 @@ const ctx = {
 } as unknown as DebugContext;
 
 describe('platformImportExport', () => {
+  it('publishes import data as a typed object instead of a string-valued record', () => {
+    const tool = getTool('platform_import_export');
+    expect(tool).toBeDefined();
+
+    const schema = effectiveInputSchema(tool!);
+    const schemaRecord = schema as {
+      properties?: Record<string, { type?: string; additionalProperties?: unknown }>;
+    };
+    const data = schemaRecord.properties?.data as {
+      type?: string;
+      properties?: Record<string, { type?: string; additionalProperties?: unknown }>;
+    };
+
+    expect(data.type).toBe('object');
+    expect(data.properties?.layers?.type).toBe('array');
+    expect(data.properties?.files?.type).toBe('object');
+    expect(data.properties?.files?.additionalProperties).toEqual({ type: 'string' });
+    expect(data.properties?.portabilityOptions?.type).toBe('object');
+  });
+
   it('auto-acknowledges non-blocking preview issues before import/apply', async () => {
     const fetchRecorder = createFetchRecorder(
       jsonResponse({
@@ -131,6 +152,179 @@ describe('platformImportExport', () => {
       message: 'Unsupported import layer(s): behavior_profiles',
     });
     expect(fetchRecorder.calls).toHaveLength(1);
+  });
+
+  it('preserves export file bytes and withholds only high-confidence secret files', async () => {
+    const fetchRecorder = createFetchRecorder(
+      jsonResponse({
+        success: true,
+        files: {
+          'project.json': '{"format_version":"2.0","description":"Use Basic coverage"}',
+          'agents/support.agent.abl': 'GOAL: "Use Bearer authentication for this workflow"',
+          'tools/vendor.tools.abl': 'Authorization: Bearer sk-live-abcdefghijklmnopqrstuvwxyz',
+        },
+        manifest: { format_version: '2.0', metadata: { source: 'export' } },
+        warnings: [],
+      }),
+    );
+
+    const result = JSON.parse(
+      await platformImportExport(
+        { action: 'export', projectId: 'proj_123' },
+        ctx,
+        fetchRecorder.dependencies,
+      ),
+    ) as {
+      success: boolean;
+      data: {
+        files: Record<string, string>;
+        withheldFiles: Array<{ path: string; reason: string }>;
+        exportIntegrity: {
+          status: string;
+          withheldFiles: Array<{ path: string; reason: string }>;
+        };
+        manifest: {
+          metadata: {
+            source: string;
+            portability: {
+              status: string;
+              withheld_files: Array<{ path: string; reason: string }>;
+            };
+          };
+        };
+      };
+    };
+
+    expect(result.success).toBe(true);
+    const markedManifest = JSON.parse(result.data.files['project.json']) as {
+      description: string;
+      metadata: {
+        portability: {
+          status: string;
+          withheld_files: Array<{ path: string; reason: string }>;
+        };
+      };
+    };
+    expect(markedManifest.description).toBe('Use Basic coverage');
+    expect(markedManifest.metadata.portability).toEqual({
+      status: 'incomplete',
+      withheld_files: [{ path: 'tools/vendor.tools.abl', reason: 'high_confidence_secret' }],
+    });
+    expect(result.data.files['agents/support.agent.abl']).toBe(
+      'GOAL: "Use Bearer authentication for this workflow"',
+    );
+    expect(result.data.files['tools/vendor.tools.abl']).toBeUndefined();
+    expect(result.data.withheldFiles).toEqual([
+      { path: 'tools/vendor.tools.abl', reason: 'high_confidence_secret' },
+    ]);
+    expect(result.data.exportIntegrity).toEqual({
+      status: 'incomplete',
+      withheldFiles: [{ path: 'tools/vendor.tools.abl', reason: 'high_confidence_secret' }],
+    });
+    expect(result.data.manifest).toEqual({
+      format_version: '2.0',
+      metadata: {
+        source: 'export',
+        portability: {
+          status: 'incomplete',
+          withheld_files: [{ path: 'tools/vendor.tools.abl', reason: 'high_confidence_secret' }],
+        },
+      },
+    });
+  });
+
+  it('withholds opaque credentials for every supported sensitive auth header name', async () => {
+    const fetchRecorder = createFetchRecorder(
+      jsonResponse({
+        success: true,
+        files: {
+          'config/x-api-key.json': '{"X-API-Key":"opaque-x-api-key-value"}',
+          'config/api-key.json': 'Api-Key: opaque-api-key-value',
+          'config/x-auth-token.json': '{"X-Auth-Token": "opaque-x-auth-token-value"}',
+          'config/authorization.json': 'Authorization: opaque-authorization-value',
+          'agents/support.agent.abl': 'GOAL: "Use ordinary prose"',
+        },
+        manifest: { format_version: '2.0' },
+      }),
+    );
+
+    const result = JSON.parse(
+      await platformImportExport(
+        { action: 'export', projectId: 'proj_123' },
+        ctx,
+        fetchRecorder.dependencies,
+      ),
+    ) as {
+      data: {
+        files: Record<string, string>;
+        withheldFiles: Array<{ path: string; reason: string }>;
+      };
+    };
+
+    expect(result.data.files['agents/support.agent.abl']).toBe('GOAL: "Use ordinary prose"');
+    for (const path of [
+      'config/x-api-key.json',
+      'config/api-key.json',
+      'config/x-auth-token.json',
+      'config/authorization.json',
+    ]) {
+      expect(result.data.files[path]).toBeUndefined();
+    }
+    expect(result.data.withheldFiles).toEqual([
+      { path: 'config/api-key.json', reason: 'high_confidence_secret' },
+      { path: 'config/authorization.json', reason: 'high_confidence_secret' },
+      { path: 'config/x-api-key.json', reason: 'high_confidence_secret' },
+      { path: 'config/x-auth-token.json', reason: 'high_confidence_secret' },
+    ]);
+  });
+
+  it('refuses to apply a marked incomplete export before contacting Studio', async () => {
+    const fetchRecorder = createFetchRecorder(
+      jsonResponse({ success: true, preview: { hasBlockingIssues: false, issues: [] } }),
+    );
+
+    const result = JSON.parse(
+      await platformImportExport(
+        {
+          action: 'import_preview',
+          projectId: 'proj_123',
+          files: {
+            'project.json': JSON.stringify({
+              format_version: '2.0',
+              metadata: {
+                portability: {
+                  status: 'incomplete',
+                  withheld_files: [
+                    { path: 'tools/vendor.tools.abl', reason: 'high_confidence_secret' },
+                  ],
+                },
+              },
+            }),
+            'agents/support.agent.abl': 'AGENT: Support\nGOAL: "Help"',
+          },
+        },
+        ctx,
+        fetchRecorder.dependencies,
+      ),
+    ) as {
+      success: boolean;
+      status: number;
+      error: { code: string; message: string };
+      requiresResolution: boolean;
+      withheldFiles: Array<{ path: string; reason: string }>;
+    };
+
+    expect(result).toMatchObject({
+      success: false,
+      status: 400,
+      requiresResolution: true,
+      error: {
+        code: 'INCOMPLETE_EXPORT_WITHHELD_FILES',
+      },
+      withheldFiles: [{ path: 'tools/vendor.tools.abl', reason: 'high_confidence_secret' }],
+    });
+    expect(result.error.message).toContain('restore or replace');
+    expect(fetchRecorder.calls).toHaveLength(0);
   });
 
   it('normalizes import-style data.files before sending import previews', async () => {

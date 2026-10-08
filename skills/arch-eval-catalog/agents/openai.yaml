@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Eval Catalog
+  short_description: Build a scenario catalog and run eval compares you can trust
+  default_prompt: Plan a scenario catalog for this project covering every family, show it to me before creating anything, then run the eval set and compare with the last run.

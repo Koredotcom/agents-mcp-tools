@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Agent Guide
+  short_description: Route agent build, debug, test and optimize questions to the right Arch skill
+  default_prompt: Connect to my Agent Platform project, tell me which Arch skill fits my question, and answer it in plain language with evidence.

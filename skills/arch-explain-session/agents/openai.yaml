@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Explain Session
+  short_description: Explain an agent session turn by turn with the first wrong event and its fix
+  default_prompt: Explain this session turn by turn in plain language, find the first wrong event and its layer, and propose the fix.

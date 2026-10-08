@@ -545,3 +545,92 @@ function textFailureResponse(status: number, statusText: string): Response {
     },
   } as unknown as Response;
 }
+
+// @covers mcp-debug-redaction#template-reference-preservation
+describe('platformTools DSL round trip (template references)', () => {
+  const DSL = [
+    'TOOLS:',
+    '  validate_credit_card_replacement:',
+    '    type: http',
+    '    headers:',
+    '      token: "{{_secret.session_token}}"',
+    '      Authorization: "Bearer {{_secret.otp_token}}"',
+  ].join('\n');
+
+  it('get returns template headers unchanged so the tool can be saved back', async () => {
+    const recorder = createFetchRecorder(jsonResponse({ id: 'tool_1', dslContent: DSL }));
+    const output = JSON.parse(
+      await platformTools(
+        { action: 'get', projectId: 'proj_1', toolId: 'tool_1' },
+        createContext('https://studio.test'),
+        recorder.dependencies,
+      ),
+    );
+
+    expect(output.data.dslContent).toBe(DSL);
+  });
+
+  it('update accepts that DSL and sends it to Studio byte-for-byte', async () => {
+    const recorder = createFetchRecorder(jsonResponse({ id: 'tool_1' }));
+    const output = JSON.parse(
+      await platformTools(
+        {
+          action: 'update',
+          projectId: 'proj_1',
+          toolId: 'tool_1',
+          definition: { dslContent: DSL },
+        },
+        createContext('https://studio.test'),
+        recorder.dependencies,
+      ),
+    );
+
+    expect(output.success).toBe(true);
+    expect(JSON.parse(String(recorder.calls[0]?.options.body)).dslContent).toBe(DSL);
+  });
+
+  it.each([
+    DSL.replace('"{{_secret.session_token}}"', '[REDACTED]').replace('token: ', 'token='),
+    DSL.replace('{{_secret.otp_token}}', '[REDACTED]'),
+  ])('update refuses a masked value and explains why, without calling Studio', async (masked) => {
+    const recorder = createFetchRecorder();
+    const output = JSON.parse(
+      await platformTools(
+        {
+          action: 'update',
+          projectId: 'proj_1',
+          toolId: 'tool_1',
+          definition: { dslContent: masked },
+        },
+        createContext('https://studio.test'),
+        recorder.dependencies,
+      ),
+    );
+
+    expect(output.success).toBe(false);
+    expect(output.error).toContain('"definition.dslContent" contains a masked value ([REDACTED])');
+    expect(output.error).toContain('Re-enter the real value or its template reference');
+    expect(recorder.calls).toHaveLength(0);
+  });
+
+  it('update still refuses a literal credential in the DSL', async () => {
+    const recorder = createFetchRecorder();
+    const output = JSON.parse(
+      await platformTools(
+        {
+          action: 'update',
+          projectId: 'proj_1',
+          toolId: 'tool_1',
+          definition: { dslContent: DSL.replace('{{_secret.otp_token}}', 'hunter2') },
+        },
+        createContext('https://studio.test'),
+        recorder.dependencies,
+      ),
+    );
+
+    expect(output.error).toBe(
+      'Raw credential field "definition.dslContent" is not allowed in MCP arguments.',
+    );
+    expect(recorder.calls).toHaveLength(0);
+  });
+});

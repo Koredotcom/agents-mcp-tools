@@ -43,6 +43,9 @@ describe('Embedded documentation fallback', () => {
     expect(ABL_DOCS['mcp/abl-repair-loop']).toContain('compiledRuntimeConstraints');
     expect(ABL_DOCS['mcp/agent-tables']).toContain('Agent Tables');
     expect(ABL_DOCS['mcp/agent-tables']).toContain('Best-fit use cases');
+    // ABLP-5242: every deployment environment shares the production rows.
+    expect(ABL_DOCS['mcp/agent-tables']).toContain('read and write the same production rows');
+    expect(ABL_DOCS['mcp/agent-tables']).not.toContain('require production');
     expect(ABL_DOCS['mcp/feedback-templates']).toContain('FEEDBACK_TEMPLATE: Post_Chat_NPS');
     expect(ABL_DOCS['mcp/feedback-templates']).toContain('platform_agents:edit_dsl');
     expect(ABL_DOCS['mcp/feedback-templates']).toContain('sourceHash');

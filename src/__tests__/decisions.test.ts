@@ -172,3 +172,64 @@ describe('explainDecision', () => {
     expect(result.totalDecisions).toBe(10);
   });
 });
+
+describe('explainDecision — ENABLED_WHEN route availability', () => {
+  const events = [
+    {
+      id: 'e1',
+      type: 'routing_surface',
+      timestamp: new Date(1000).toISOString(),
+      agentName: 'Supervisor',
+      data: {
+        offered: { handoffs: ['Product_Search'], delegates: [] },
+        withheld: [
+          {
+            target: 'Automotive_Search',
+            section: 'handoff',
+            reason: 'enabled_when_false',
+            condition: '_metadata.country != "SGP"',
+          },
+        ],
+      },
+    },
+    {
+      id: 'e2',
+      type: 'availability_refused',
+      timestamp: new Date(2000).toISOString(),
+      agentName: 'Supervisor',
+      data: {
+        target: 'Automotive_Search',
+        section: 'handoff',
+        route: 'flow_step',
+        reason: 'enabled_when_false',
+        entries: [{ condition: '_metadata.country != "SGP"', reason: 'enabled_when_false' }],
+        failurePolicy: 'respond',
+      },
+    },
+  ];
+
+  function traceContext(): DebugContext {
+    const ctx = createMockContext();
+    (ctx as any).traceStore = {
+      getBySession: (_sessionId: string, _limit: unknown, types?: string[]) =>
+        events.filter((event) => !types || types.includes(event.type)),
+      getById: () => undefined,
+      getBySpan: () => [],
+    };
+    return ctx;
+  }
+
+  test('explains offered/withheld routes and refusals from trace events', async () => {
+    const result = JSON.parse(await explainDecision({ lastN: 5 }, traceContext()));
+    const byType = Object.fromEntries(
+      result.explanations.map((e: Record<string, unknown>) => [e.eventType, e]),
+    );
+    expect(byType.routing_surface.summary).toBe(
+      'Routes offered: Product_Search; withheld: Automotive_Search (enabled_when_false)',
+    );
+    expect(byType.availability_refused.summary).toBe(
+      'Route to Automotive_Search refused (enabled_when_false); failure policy: respond',
+    );
+    expect(byType.availability_refused.entries).toEqual(events[1].data.entries);
+  });
+});

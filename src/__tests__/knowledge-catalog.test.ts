@@ -32,7 +32,7 @@ describe('Arch operation and dependency knowledge catalog', () => {
       tools.flatMap((tool) => extractToolActions(tool).map((action) => `${tool.name}:${action}`)),
     );
     expect(new Set(catalog.operations.map(({ id }) => id)).size).toBe(catalog.operations.length);
-    expect(catalog.operations).toHaveLength(326);
+    expect(catalog.operations).toHaveLength(327);
   });
 
   it('extracts enum, literal-union, and actionless operations from published schemas', () => {

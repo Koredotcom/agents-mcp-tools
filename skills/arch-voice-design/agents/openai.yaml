@@ -1,0 +1,4 @@
+interface:
+  display_name: Arch Voice Design
+  short_description: Decide ASR, timeouts, latency profile and realtime orchestration for voice agents
+  default_prompt: Review this voice project's ASR, listening settings, latency profile and realtime orchestration mode, and give me a per-step and per-turn plan with an eval comparison.

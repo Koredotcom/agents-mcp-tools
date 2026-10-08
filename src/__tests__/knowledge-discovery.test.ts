@@ -30,12 +30,12 @@ const CURRENT_V2_CONTRACT_SHA256 = {
   platform_project_builder_operations:
     '940480e4d15b158bd7209b748d36b446f37bc713530e67191fee23d73a48e967',
   platform_projects: '05457bda7bb73bbc6d8b88d5aabe532caa043d2683780a97d4ff26cd3da7caf6',
-  platform_workflows: '806002d93be878b385b6260a5ad04fed6d00d7e59427280ae5987f10a354cb90',
+  platform_workflows: '1d35363c8ff939ee7cdc88499c1544b4288b2605205800b65a007e88818f4aca',
   platform_pipelines: '1c2b16fdb565225c67a6de53b4c8df53d81ecd8dd86b2838e6460aab78619c58',
   platform_ingestion_pipelines: '9cf2eed5cacd5b9665eb8309a8a82c5aea6ea58c079af40617a1eac15cb8afc2',
   platform_analytics: '257676922e1f85f696780d3fb7f1bea1f12a512e01847e913b9ade658e790308',
   platform_arch_sop: 'fd63f766cc529ecf746e4fec45de3827c07cf8d9254c54037ccb71c76611a6a3',
-  platform_arch_auto_loop: '668e1ed10ee25fb282bbe49c3ba07c9c0b100bdbb53baf5b135dcede22c9895b',
+  platform_arch_auto_loop: '26a07bbc16555d361f4fff952e2e24832a624ff6c10b4088e6e66e303b2ceae2',
   platform_auth_profiles: '6059149a7c2eee5961a8a330143bd9c7754332de066951929a4994df978f3180',
   platform_integrations: 'bee2add331abfd6dcabea783bc1c86118c573b7cc3974d5fbe12248fbd2fb42f',
   platform_mcp_servers: '8b857b9f3f9ae96140e4f039d8f21ef43199f6c274f8277742e67da59f5efaf8',
@@ -56,7 +56,7 @@ const CURRENT_V2_CONTRACT_SHA256 = {
   platform_sdk_channels: '4100daf2fc201cc7a602ee74b3e5e1f6e1fbfeb35da024169a64e794786b4f12',
   platform_tools: '9c5add427c8fff7a88b6118e31ef00771f98c6f3c1898b1b91ab06537c920285',
   agent_tables: '8a995fb56bb2adf1ed78b59f718cb2fb6baa8cbfcddf63a453ce5899fae478d0',
-  platform_import_export: '074eca9c3411188b468ec5d55d66f463aa15fadb6db7cc6e0230734a9642414c',
+  platform_import_export: '4ef1958454c7c93f03d377d0da7313cfbc2561718e91e583a9d862558b898a7d',
   platform_validate_package: 'f8c2d00b64b8a41acc9e59975f3c7d327cd3615acf3a657f2d1357cdb1adece3',
   platform_package_model: '00a57a8d8f9e15855394f8c335436d3bf8aa71721e5e7dec18de015ad93aa340',
   debug_lint_abl: '91a2852c940e8e0943d155bf10a63b06255effb30779f0e37f44cf19ef6fe62f',
@@ -204,7 +204,7 @@ describe('Arch knowledge MCP discovery', () => {
     const operations = (await readJson(client, 'arch://guidance/v1/operations')) as unknown[];
     const dependencies = (await readJson(client, 'arch://guidance/v1/dependencies')) as unknown[];
     expect(features).toHaveLength(27);
-    expect(operations).toHaveLength(326);
+    expect(operations).toHaveLength(327);
     expect(dependencies.length).toBeGreaterThan(10);
 
     expect(await readJson(client, 'arch://guidance/v1/features/release-delivery')).toMatchObject({

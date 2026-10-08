@@ -235,11 +235,12 @@ const mutationEntries: VerificationEntry[] = [
       'platform_arch_auto_loop:create',
       'platform_arch_auto_loop:execute_action',
       'platform_arch_auto_loop:record_decision',
+      'platform_arch_auto_loop:set_approval_mode',
     ],
     'platform_arch_auto_loop',
     'get',
     ['auto-loop run id'],
-    'The run journal/status reflects the requested creation, action, or decision.',
+    'The run status and approval mode reflect the requested creation, action, decision, or mode change.',
   ),
   ...verify(
     [

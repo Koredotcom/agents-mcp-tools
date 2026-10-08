@@ -233,6 +233,20 @@ describe('Session Analysis', () => {
       expect(result.summary.errors).toBe(2);
     });
 
+    test('counts failures with the session failure rule (ABLP-5747)', () => {
+      const traces = [
+        createTrace('tool_call', { errorMessage: 'HTTP 500' }),
+        createTrace('agent_error_handled', { errorMessage: 'recovered' }),
+        createTrace('llm_call_attempt', { errorType: 'rate_limit' }),
+        createTrace('warning', { errorCode: 'W1' }),
+      ];
+
+      const result = analyzeTraces(traces);
+
+      expect(result.summary.errors).toBe(1);
+      expect(result.issues.filter((issue) => issue.title === 'Error occurred')).toHaveLength(1);
+    });
+
     test('should calculate duration between first and last event', () => {
       const start = new Date('2024-01-01T10:00:00Z');
       const end = new Date('2024-01-01T10:00:05Z'); // 5 seconds later

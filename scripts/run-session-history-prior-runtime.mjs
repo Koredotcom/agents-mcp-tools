@@ -7,6 +7,7 @@ import {
   PRIOR_RUNTIME_COMMIT,
   provisionSessionHistoryFixture,
   runBuiltMcpJourney,
+  runFailureVerdictJourney,
   runPreparationCommands,
   startSessionHistoryServices,
   stopOwnedProcesses,
@@ -28,6 +29,9 @@ try {
   const claude = await runBuiltMcpJourney(config, 'claude-prior', fixture);
   if (JSON.stringify(codex) !== JSON.stringify(claude))
     throw new Error('Client metadata changed prior-Runtime protocol behavior.');
+  // ABLP-5772 E2E-7 (2): the prior Runtime sends no isFailure and no rule
+  // version, so mcp-debug's generated rule decides the same 4 failures.
+  await runFailureVerdictJourney(config, 'failure-verdict-prior', fixture);
   console.log(JSON.stringify({ success: true, lane: 'prior' }));
 } catch (error) {
   console.error(error);

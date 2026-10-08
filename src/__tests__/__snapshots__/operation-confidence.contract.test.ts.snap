@@ -833,6 +833,19 @@ exports[`operation confidence focused evidence > platform_arch_auto_loop:record_
 }
 `;
 
+exports[`operation confidence focused evidence > platform_arch_auto_loop:set_approval_mode matches its schema, handler outcome, and transport-effect contract 1`] = `
+{
+  "effects": [
+    "fetch:PATCH:http://127.0.0.1:5173/api/projects/projectId-1/arch-auto-loop/runs/runId-1/approval-mode",
+  ],
+  "operationId": "platform_arch_auto_loop:set_approval_mode",
+  "outcomeKeys": [
+    "data",
+    "success",
+  ],
+}
+`;
+
 exports[`operation confidence focused evidence > platform_arch_sop:cancel matches its schema, handler outcome, and transport-effect contract 1`] = `
 {
   "effects": [

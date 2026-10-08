@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import {
   PRIOR_RUNTIME_COMMIT,
   PRIOR_RUNTIME_TAG,
+  FAILURE_RULE_VERSION_MISMATCH,
   assertDistinctIsolation,
+  assertFailureVerdictErrors,
   buildRuntimeEnvironment,
   buildSessionHistoryFixturePlan,
   captureWithinLane,
@@ -221,5 +223,176 @@ describe('session history process runner contract', () => {
       true,
     );
     await expect(access(worktree)).rejects.toThrow();
+  });
+
+  describe('ABLP-5772 E2E-7 failure-verdict fixture and expectations', () => {
+    it.each(['session-history-current.config.json', 'session-history-prior.config.json'])(
+      'raw-inserts the canonical mix unverdicted for %s',
+      async (name) => {
+        const value = await config(name);
+        const plan = buildSessionHistoryFixturePlan(value, 'fixed');
+        const byKey = Object.fromEntries(
+          Object.entries(plan.fixture.failureVerdict.eventIds).map(([key, id]) => [
+            key,
+            plan.failureVerdictRows.find((row) => row.event_id === id),
+          ]),
+        );
+        // Unverdicted: the fixture is the FR-4 exception, so no row carries a verdict...
+        for (const [key, row] of Object.entries(byKey)) {
+          expect(row.session_id).toBe(plan.fixture.sessionId);
+          if (key === 'P0') continue;
+          expect(row).not.toHaveProperty('is_failure');
+          expect(row).not.toHaveProperty('failure_rule_version');
+        }
+        expect(byKey.M7.has_error).toBe(0);
+        expect(byKey.M1.has_error).toBe(1);
+        expect(JSON.parse(byKey.M5.data)._runtime_trace_type).toBe('warning');
+        expect(byKey.M4a.parent_span_id).toBe(byKey.M4t.span_id);
+        expect(plan.fixture.failureVerdict.failureIds).toEqual(
+          ['M1', 'M4t', 'M6', 'M8'].map((key) => byKey[key].event_id).sort(),
+        );
+        // ...except the frozen probe, which only the current schema can hold.
+        if (value.lane === 'current') {
+          expect(byKey.P0).toMatchObject({
+            event_type: 'system.error',
+            has_error: 1,
+            is_failure: 0,
+            failure_rule_version: 1,
+          });
+          expect(plan.fixture.failureVerdict.probeId).toBe(byKey.P0.event_id);
+        } else {
+          expect(byKey.P0).toBeUndefined();
+          expect(plan.fixture.failureVerdict.probeId).toBeUndefined();
+        }
+        // Every row sits inside the session window [startedAt, now].
+        const stamps = plan.failureVerdictRows.map((row) => Date.parse(`${row.timestamp}Z`));
+        expect(Math.max(...stamps)).toBeLessThanOrEqual(Date.parse(`${plan.trace.timestamp}Z`));
+      },
+    );
+
+    async function currentExpectations() {
+      const plan = buildSessionHistoryFixturePlan(
+        await config('session-history-current.config.json'),
+        'fixed',
+      );
+      return plan.fixture.failureVerdict;
+    }
+
+    function entry(id, isFailure) {
+      return { id, type: 'x', isFailure };
+    }
+
+    function currentBody(expected, warnings = []) {
+      return {
+        success: true,
+        source: 'historical',
+        errors: expected.failureIds.map((id) => entry(id, true)),
+        warnings: [entry(expected.warningId, false)],
+        escalations: [entry(expected.escalationId, false)],
+        nonFailures: [entry(expected.probeId, false)],
+        evidence: { warnings },
+      };
+    }
+
+    it('accepts the current-lane result and the proxy-lane warning', async () => {
+      const expected = await currentExpectations();
+      expect(() => assertFailureVerdictErrors(currentBody(expected), expected)).not.toThrow();
+      expect(() =>
+        assertFailureVerdictErrors(
+          currentBody(expected, [{ code: FAILURE_RULE_VERSION_MISMATCH, source: 'mcp-debug' }]),
+          expected,
+          { expectRuleVersionMismatch: true },
+        ),
+      ).not.toThrow();
+    });
+
+    it.each([
+      [
+        'a probe counted as a failure',
+        (body, expected) => {
+          body.errors.push(entry(expected.probeId, true));
+          body.nonFailures = [];
+        },
+        'FAILURE_IDS_MISMATCH',
+      ],
+      [
+        'a missing failure',
+        (body) => {
+          body.errors.pop();
+        },
+        'FAILURE_IDS_MISMATCH',
+      ],
+      [
+        'a handled row listed',
+        (body, expected) => {
+          body.nonFailures.push(entry(expected.notListedIds[0], false));
+        },
+        'NON_FAILURE_LISTED',
+      ],
+      [
+        'the probe missing',
+        (body) => {
+          body.nonFailures = [];
+        },
+        'NON_FAILURE_MISSING',
+      ],
+      [
+        'the escalation labelled a failure',
+        (body) => {
+          body.escalations[0].isFailure = true;
+        },
+        'NON_FAILURE_LABEL_MISMATCH',
+      ],
+      [
+        'an unexpected version warning',
+        (body) => {
+          body.evidence.warnings = [{ code: FAILURE_RULE_VERSION_MISMATCH }];
+        },
+        'RULE_VERSION_WARNING_MISMATCH',
+      ],
+      [
+        'a failed call',
+        (body) => {
+          body.success = false;
+        },
+        'ERRORS_CALL_FAILED',
+      ],
+    ])('rejects %s', async (_label, mutate, code) => {
+      const expected = await currentExpectations();
+      const body = currentBody(expected);
+      mutate(body, expected);
+      expect(() => assertFailureVerdictErrors(body, expected)).toThrowError(
+        expect.objectContaining({ code }),
+      );
+    });
+
+    it('requires the warning in the proxy lane', async () => {
+      const expected = await currentExpectations();
+      expect(() =>
+        assertFailureVerdictErrors(currentBody(expected), expected, {
+          expectRuleVersionMismatch: true,
+        }),
+      ).toThrowError(expect.objectContaining({ code: 'RULE_VERSION_WARNING_MISMATCH' }));
+    });
+
+    it('accepts a prior-lane result without escalation or warning rows, and rejects a probe', async () => {
+      const plan = buildSessionHistoryFixturePlan(
+        await config('session-history-prior.config.json'),
+        'fixed',
+      );
+      const expected = plan.fixture.failureVerdict;
+      const body = {
+        success: true,
+        source: 'historical',
+        errors: expected.failureIds.map((id) => entry(id, true)),
+        escalations: [],
+        evidence: {},
+      };
+      expect(() => assertFailureVerdictErrors(body, expected)).not.toThrow();
+      body.nonFailures = [entry('history-fv-p0-fixed', false)];
+      expect(() => assertFailureVerdictErrors(body, expected)).toThrowError(
+        expect.objectContaining({ code: 'PROBE_UNEXPECTED' }),
+      );
+    });
   });
 });

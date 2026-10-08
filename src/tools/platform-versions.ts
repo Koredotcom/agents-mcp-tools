@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { DebugContext } from './index.js';
 import { validatePathParam } from '../utils/validate.js';
 import { sanitizeResponse } from '../utils/sanitize.js';
+import { DSL_SOURCE_SANITIZER_POLICY } from '../utils/dsl-source.js';
 
 const versionValue = z.union([z.string().min(1), z.number().nonnegative()]);
 
@@ -108,7 +109,7 @@ export async function platformVersions(
     }
     if (action === 'list') {
       const data = await ctx.httpClient.get(`${basePath}${paginationQuery(args)}`);
-      return result(true, { data: sanitizeResponse(data) });
+      return result(true, { data: sanitizeResponse(data, DSL_SOURCE_SANITIZER_POLICY) });
     }
     if (action === 'publish') {
       let expectedDraftSourceHash = args.expectedDraftSourceHash;
@@ -125,7 +126,7 @@ export async function platformVersions(
         ...(args.publishMode ? { publishMode: args.publishMode } : {}),
       };
       const data = await ctx.httpClient.post(`${basePath}/publish`, body);
-      return result(true, { data: sanitizeResponse(data) });
+      return result(true, { data: sanitizeResponse(data, DSL_SOURCE_SANITIZER_POLICY) });
     }
 
     const missing = requireVersion(args.version, action);
@@ -133,20 +134,20 @@ export async function platformVersions(
     const version = validatePathParam(versionString(args.version!), 'version');
     if (action === 'get') {
       const data = await ctx.httpClient.get(`${basePath}/${version}`);
-      return result(true, { data: sanitizeResponse(data) });
+      return result(true, { data: sanitizeResponse(data, DSL_SOURCE_SANITIZER_POLICY) });
     }
     if (action === 'qualifications' || action === 'audit') {
       const data = await ctx.httpClient.get(
         `${basePath}/${version}/${action}${paginationQuery(args, 100)}`,
       );
-      return result(true, { data: sanitizeResponse(data) });
+      return result(true, { data: sanitizeResponse(data, DSL_SOURCE_SANITIZER_POLICY) });
     }
     if (args.otherVersion === undefined) {
       return result(false, { error: 'otherVersion is required for the diff action.' });
     }
     const other = validatePathParam(versionString(args.otherVersion), 'otherVersion');
     const data = await ctx.httpClient.get(`${basePath}/${version}/diff/${other}`);
-    return result(true, { data: sanitizeResponse(data) });
+    return result(true, { data: sanitizeResponse(data, DSL_SOURCE_SANITIZER_POLICY) });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return result(false, {
