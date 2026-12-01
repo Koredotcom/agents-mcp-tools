@@ -33,9 +33,12 @@ export const connectSchema = z.object({
   deviceCode: z
     .string()
     .optional()
-    .describe(
-      'Deprecated. Device auth now auto-polls in a single call. Only needed if resuming a previously interrupted flow.',
-    ),
+    .describe('Deprecated legacy device code. Use pendingAuthId for a device authorization started by this tool.'),
+  pendingAuthId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe('Opaque short-lived handle returned while device authorization is awaiting user approval.'),
   force: z
     .boolean()
     .optional()
@@ -77,7 +80,7 @@ export async function connect(args: ConnectArgs, ctx: DebugContext): Promise<str
 }
 
 async function connectUnlocked(args: ConnectArgs, ctx: DebugContext): Promise<string> {
-  const { serverUrl, wsUrl, httpUrl, authToken, deviceCode, force } = args;
+  const { serverUrl, wsUrl, httpUrl, authToken, deviceCode, pendingAuthId, force } = args;
 
   const activeConnectionTarget = readConnectionTarget(ctx);
   const activeIdentityTarget = describeContextTarget(ctx);
@@ -108,7 +111,7 @@ async function connectUnlocked(args: ConnectArgs, ctx: DebugContext): Promise<st
     );
   }
 
-  if (wasConnected && targetChanged && !force) {
+  if (wasConnected && targetChanged && !force && !pendingAuthId) {
     return connectError(
       'A different environment was requested while a connection is active. Pass force=true to switch environments explicitly.',
       {
@@ -155,7 +158,7 @@ async function connectUnlocked(args: ConnectArgs, ctx: DebugContext): Promise<st
     }
   }
 
-  if (wasConnected && !force) {
+  if (wasConnected && !force && !pendingAuthId) {
     return connectSuccess({
       status: 'already_connected',
       serverUrl: activeConnectionTarget.serverUrl,
@@ -186,14 +189,35 @@ async function connectUnlocked(args: ConnectArgs, ctx: DebugContext): Promise<st
     }
   }
 
-  // Authenticate using cascade (device auth now auto-opens browser and polls in one call)
+  // Authenticate using cascade. Device auth returns a resumable pending state so a
+  // remote MCP host does not have to open a browser on its own machine.
   try {
     const authResult = await ctx.authenticate({
       authToken,
       deviceCode,
+      pendingAuthId,
+      returnDeviceAuthPending: !pendingAuthId && !deviceCode,
       deferCommit: true,
       serverUrl: resolvedUrl,
     });
+
+    if (authResult.method === 'device_auth_pending') {
+      return connectSuccess({
+        status: 'authorization_pending',
+        serverUrl: resolvedUrl,
+        pendingAuthId: authResult.pendingAuthId,
+        verificationUrl: authResult.verificationUrl,
+        userCode: authResult.userCode,
+        authorizationExpiresAt: authResult.authorizationExpiresAt,
+        message: authResult.message,
+      });
+    }
+    if (!authResult.token) {
+      return connectError('Authentication completed without an access token.', {
+        errorCode: 'AUTH_TOKEN_MISSING',
+        serverUrl: resolvedUrl,
+      });
+    }
 
     // Connect to WebSocket
     try {

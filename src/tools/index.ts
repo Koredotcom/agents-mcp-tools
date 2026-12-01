@@ -221,7 +221,8 @@ export const tools: ToolDefinition[] = [
     description:
       'Connect to the server WebSocket to start receiving traces. Call this first before using other Arch debug tools. ' +
       'Auth is automatic — stored credentials or device auth are tried in order. ' +
-      'If device auth is needed, the browser opens automatically and the tool polls until approved (single call, no two-phase). ' +
+      'If device auth is needed, the tool returns a verification link, user code, and opaque pendingAuthId; approve the link, then call platform_connect again with the same serverUrl and pendingAuthId. ' +
+      'Opening a browser on the MCP host is best-effort; the verification link is returned so remote/headless clients can open it themselves. ' +
       'Credentials are saved to the MCP-owned credential store for future sessions. ' +
       'If already connected and a new authToken is provided, the authenticated WebSocket is safely replaced before the token is committed. ' +
       'Changing environments while connected is rejected unless force=true is explicitly provided. ' +

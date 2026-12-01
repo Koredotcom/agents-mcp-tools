@@ -5,13 +5,14 @@
  *   1. Explicit token (if provided)
  *   2. Stored credentials from the MCP-owned credential store
  *   3. Device authorization flow (RFC 8628)
- *      - Auto-launches browser
- *      - Polls in a single call (no two-phase handshake)
- *      - Persists credentials on success
+ *      - Best-effort auto-launches a browser
+ *      - Supports resumable approval for remote/headless MCP hosts
+ *      - Lets connection callers stage credentials until the transport is ready
  */
 
 import type { HttpClient } from './http-client.js';
 import type { WebSocketClient } from './websocket-client.js';
+import { randomUUID } from 'node:crypto';
 import {
   readStoredCredentials,
   clearStoredCredentials,
@@ -87,15 +88,18 @@ const storedCredentialRefreshes = new Map<string, Promise<RefreshCredentialResul
 export type AuthDependencies = Partial<ResolvedAuthDependencies>;
 
 export interface AuthResult {
-  token: string;
+  token?: string;
   method: 'explicit_token' | 'stored_credentials' | 'device_auth' | 'device_auth_pending';
   message?: string;
-  /** Present when method is 'device_auth_pending' — pass back to complete auth */
+  /** Opaque, short-lived server-side handle; the device code is never returned. */
+  pendingAuthId?: string;
+  /** Legacy device code support. New callers should use pendingAuthId. */
   deviceCode?: string;
   /** Verification URL for the user to visit */
   verificationUrl?: string;
   /** User-friendly code to display */
   userCode?: string;
+  authorizationExpiresAt?: string;
   /**
    * Internal transition hook. When authentication is staged, call this only
    * after the authenticated transport succeeds and before committing clients.
@@ -112,6 +116,10 @@ export interface AuthOptions {
   skipStoredCredentials?: boolean;
   /** Device code from a previous initiation — skip straight to polling */
   deviceCode?: string;
+  /** Opaque handle returned while device authorization awaits user approval. */
+  pendingAuthId?: string;
+  /** Return the verification link before polling, for clients without a local browser. */
+  returnDeviceAuthPending?: boolean;
   /** Max time to poll for device auth completion (default: 5 minutes) */
   pollTimeoutMs?: number;
   /** Stage the result without mutating clients or persisted credentials. */
@@ -135,6 +143,77 @@ export interface AcquiredDeviceCredentials {
   expiresIn: number;
   verificationUrl?: string;
   userCode?: string;
+}
+
+interface PendingDeviceAuthorization {
+  serverUrl: string;
+  studioBaseUrl: string;
+  deviceCode: string;
+  verificationUrl: string;
+  userCode: string;
+  expiresAt: number;
+  pollIntervalMs: number;
+}
+
+const pendingDeviceAuthorizations = new Map<string, PendingDeviceAuthorization>();
+const PENDING_AUTH_POLL_TIMEOUT_MS = 9_000;
+
+function pendingAuthResult(
+  pendingAuthId: string,
+  pending: PendingDeviceAuthorization,
+): AuthResult {
+  return {
+    method: 'device_auth_pending',
+    pendingAuthId,
+    verificationUrl: pending.verificationUrl,
+    userCode: pending.userCode,
+    authorizationExpiresAt: new Date(pending.expiresAt).toISOString(),
+    message:
+      'Open the verification link, approve access, then call platform_connect again with this pendingAuthId and the same serverUrl.',
+  };
+}
+
+function getPendingDeviceAuthorization(
+  pendingAuthId: string,
+  serverUrl: string,
+  now: number,
+): PendingDeviceAuthorization {
+  const pending = pendingDeviceAuthorizations.get(pendingAuthId);
+  if (!pending) {
+    throw new DeviceAuthError(
+      'Pending device authorization was not found or has expired. Run platform_connect again to start a new flow.',
+    );
+  }
+  if (pending.serverUrl !== normalizeServerOrigin(serverUrl)) {
+    throw new DeviceAuthError(
+      'Pending device authorization belongs to a different server environment. Resume it with the same serverUrl.',
+    );
+  }
+  if (now >= pending.expiresAt) {
+    pendingDeviceAuthorizations.delete(pendingAuthId);
+    throw new DeviceAuthError(
+      'Pending device authorization expired. Run platform_connect again to start a new flow.',
+    );
+  }
+  return pending;
+}
+
+function prunePendingDeviceAuthorizations(now: number): void {
+  for (const [id, pending] of pendingDeviceAuthorizations) {
+    if (now >= pending.expiresAt) pendingDeviceAuthorizations.delete(id);
+  }
+  while (pendingDeviceAuthorizations.size > 100) {
+    const oldestId = pendingDeviceAuthorizations.keys().next().value;
+    if (!oldestId) break;
+    pendingDeviceAuthorizations.delete(oldestId);
+  }
+}
+
+function isAuthorizationPendingTimeout(error: unknown): boolean {
+  return (
+    error instanceof DeviceAuthError &&
+    error.message.includes('Device authorization not yet approved (timed out waiting).')
+  );
 }
 
 /** Set token on both HTTP and WS clients. */
@@ -161,6 +240,41 @@ export async function authenticate(
     ...dependencies,
   };
 
+  if (options.pendingAuthId) {
+    const pending = getPendingDeviceAuthorization(
+      options.pendingAuthId,
+      baseUrl,
+      resolvedDependencies.now(),
+    );
+    try {
+      const credentials = await pollDeviceCredentials(
+        pending.studioBaseUrl,
+        pending.deviceCode,
+        options.pollTimeoutMs ?? PENDING_AUTH_POLL_TIMEOUT_MS,
+        resolvedDependencies,
+        pending.pollIntervalMs,
+      );
+      pendingDeviceAuthorizations.delete(options.pendingAuthId);
+      return commitAcquiredDeviceCredentials(
+        httpClient,
+        wsClient,
+        baseUrl,
+        credentials,
+        resolvedDependencies,
+        options.deferCommit ?? false,
+        resolvedDependencies.readStoredCredentials(),
+      );
+    } catch (error) {
+      if (isAuthorizationPendingTimeout(error)) {
+        return pendingAuthResult(options.pendingAuthId, pending);
+      }
+      if (error instanceof DeviceAuthError && /expired|denied/i.test(error.message)) {
+        pendingDeviceAuthorizations.delete(options.pendingAuthId);
+      }
+      throw error;
+    }
+  }
+
   // 1. Explicit token
   if (options.authToken) {
     if (!options.deferCommit) {
@@ -179,6 +293,23 @@ export async function authenticate(
       options.deferCommit ?? false,
     );
     if (result) return result;
+  }
+
+  if (options.returnDeviceAuthPending) {
+    const grant = await initiateDeviceAuthorization({ serverUrl: baseUrl }, resolvedDependencies);
+    const pendingAuthId = randomUUID();
+    const pending: PendingDeviceAuthorization = {
+      serverUrl: normalizeServerOrigin(baseUrl),
+      studioBaseUrl: grant.studioBaseUrl,
+      deviceCode: grant.deviceCode,
+      verificationUrl: grant.verificationUrl,
+      userCode: grant.userCode,
+      expiresAt: resolvedDependencies.now() + grant.expiresIn * MILLISECONDS_PER_SECOND,
+      pollIntervalMs: grant.interval * MILLISECONDS_PER_SECOND,
+    };
+    prunePendingDeviceAuthorizations(resolvedDependencies.now());
+    pendingDeviceAuthorizations.set(pendingAuthId, pending);
+    return pendingAuthResult(pendingAuthId, pending);
   }
 
   // 3. Device auth — if deviceCode provided, poll for completion; otherwise full flow
@@ -411,8 +542,7 @@ function openBrowser(
 }
 
 /**
- * Full device auth flow: initiate → open browser → poll → persist credentials.
- * Single call — no two-phase handshake needed.
+ * Full device auth flow for internal callers that need one-call authorization.
  */
 async function deviceAuthFlow(
   httpClient: HttpClient,
@@ -467,6 +597,39 @@ export async function acquireDeviceCredentials(
     );
   }
 
+  const grant = await initiateDeviceAuthorization(options, resolvedDependencies);
+  const effectiveTimeout =
+    options.pollTimeoutMs ??
+    Math.min(grant.expiresIn * MILLISECONDS_PER_SECOND, DEFAULT_POLL_TIMEOUT_MS);
+  const credentials = await pollDeviceCredentials(
+    grant.studioBaseUrl,
+    grant.deviceCode,
+    effectiveTimeout,
+    resolvedDependencies,
+    grant.interval * MILLISECONDS_PER_SECOND,
+  );
+  return {
+    ...credentials,
+    verificationUrl: grant.verificationUrl,
+    userCode: grant.userCode,
+  };
+}
+
+async function initiateDeviceAuthorization(
+  options: Pick<
+    DeviceCredentialAcquisitionOptions,
+    'serverUrl' | 'purpose' | 'requestedTenantId' | 'authorizationToken'
+  >,
+  dependencies: ResolvedAuthDependencies,
+): Promise<{
+  studioBaseUrl: string;
+  deviceCode: string;
+  verificationUrl: string;
+  userCode: string;
+  expiresIn: number;
+  interval: number;
+}> {
+  const studioBaseUrl = deriveStudioUrl(options.serverUrl);
   const requestBody: Record<string, unknown> = {
     scopes: ['read_traces', 'read_state', 'subscribe'],
   };
@@ -488,13 +651,9 @@ export async function acquireDeviceCredentials(
     headers.Authorization = `Bearer ${options.authorizationToken}`;
   }
 
-  const initResponse = await resolvedDependencies.fetchWithTimeout(
+  const initResponse = await dependencies.fetchWithTimeout(
     `${studioBaseUrl}/api/auth/device`,
-    {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(requestBody),
-    },
+    { method: 'POST', headers, body: JSON.stringify(requestBody) },
     15_000,
   );
 
@@ -510,36 +669,22 @@ export async function acquireDeviceCredentials(
   try {
     initValue = await readBoundedResponseJson(initResponse, MAX_AUTH_RESPONSE_BYTES);
   } catch (error) {
-    if (error instanceof ResponseSizeLimitError) {
-      throw new DeviceAuthError(error.message);
-    }
+    if (error instanceof ResponseSizeLimitError) throw new DeviceAuthError(error.message);
     throw new DeviceAuthError('Device authorization returned malformed JSON.');
   }
   const deviceAuth = parseDeviceAuthorizationResponse(initValue, studioBaseUrl);
-
   console.error(
     `${ARCH_MCP_LOG_PREFIX} Device auth initiated. Opening browser: ${deviceAuth.verification_uri_complete}`,
   );
+  openBrowser(deviceAuth.verification_uri_complete, dependencies);
 
-  // 2. Auto-open browser
-  openBrowser(deviceAuth.verification_uri_complete, resolvedDependencies);
-
-  // 3. Poll for approval (blocks until approved or timeout)
-  // Clamp server-provided expires_in to DEFAULT_POLL_TIMEOUT_MS to avoid unbounded waits
-  const serverTimeoutMs = deviceAuth.expires_in * MILLISECONDS_PER_SECOND;
-  const effectiveTimeout =
-    options.pollTimeoutMs ?? Math.min(serverTimeoutMs, DEFAULT_POLL_TIMEOUT_MS);
-  const credentials = await pollDeviceCredentials(
-    studioBaseUrl,
-    deviceAuth.device_code,
-    effectiveTimeout,
-    resolvedDependencies,
-    Math.max(deviceAuth.interval * MILLISECONDS_PER_SECOND, MILLISECONDS_PER_SECOND),
-  );
   return {
-    ...credentials,
+    studioBaseUrl,
+    deviceCode: deviceAuth.device_code,
     verificationUrl: deviceAuth.verification_uri_complete,
     userCode: deviceAuth.user_code,
+    expiresIn: deviceAuth.expires_in,
+    interval: deviceAuth.interval,
   };
 }
 

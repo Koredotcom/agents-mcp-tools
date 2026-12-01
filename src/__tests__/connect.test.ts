@@ -158,6 +158,59 @@ describe('connect tool', () => {
     });
   });
 
+  describe('resumable device authorization', () => {
+    test('returns a user-facing link, then connects when the pending grant is approved', async () => {
+      const pendingAuthId = '5b454c9b-5272-43d2-8b0d-d37330db7af8';
+      const ctx = createMockContext({
+        authenticate: vi
+          .fn()
+          .mockResolvedValueOnce({
+            method: 'device_auth_pending',
+            pendingAuthId,
+            verificationUrl: 'https://agents.kore.ai/auth/device?code=ABCD-1234',
+            userCode: 'ABCD-1234',
+            authorizationExpiresAt: '2026-01-01T00:05:00.000Z',
+            message: 'Approve access and resume.',
+          })
+          .mockResolvedValueOnce({ token: 'test-jwt', method: 'device_auth' }),
+      });
+
+      const pending = JSON.parse(
+        await connect({ serverUrl: 'https://agents.kore.ai' }, ctx),
+      );
+
+      expect(pending).toMatchObject({
+        success: true,
+        status: 'authorization_pending',
+        pendingAuthId,
+        userCode: 'ABCD-1234',
+      });
+      expect(ctx.wsClient.prepareReplacement).not.toHaveBeenCalled();
+
+      const connected = JSON.parse(
+        await connect({ serverUrl: 'https://agents.kore.ai', pendingAuthId }, ctx),
+      );
+
+      expect(connected).toMatchObject({ success: true, status: 'connected' });
+      expect(ctx.authenticate).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          serverUrl: 'https://agents.kore.ai',
+          returnDeviceAuthPending: true,
+        }),
+      );
+      expect(ctx.authenticate).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          serverUrl: 'https://agents.kore.ai',
+          pendingAuthId,
+          returnDeviceAuthPending: false,
+        }),
+      );
+      expect(ctx.wsClient.prepareReplacement).toHaveBeenCalledOnce();
+    });
+  });
+
   describe('already connected', () => {
     test('returns already_connected when WS is open', async () => {
       const ctx = createMockContext();

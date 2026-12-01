@@ -834,6 +834,47 @@ describe('authenticate', () => {
       });
     });
 
+    test('returns a resumable authorization link without exposing the device code', async () => {
+      const clients = createClients();
+      const harness = createAuthHarness({
+        fetchResponses: [jsonResponse(deviceAuthInitResponse()), jsonResponse(deviceTokenResponse())],
+      });
+
+      const pending = await authenticate(
+        clients.httpClient,
+        clients.wsClient,
+        { serverUrl: BASE_URL, returnDeviceAuthPending: true, deferCommit: true },
+        harness.dependencies,
+      );
+
+      expect(pending).toMatchObject({
+        method: 'device_auth_pending',
+        verificationUrl: STUDIO_AUTH_URL,
+        userCode: 'ABCD-1234',
+      });
+      expect(pending.pendingAuthId).toMatch(/^[0-9a-f-]{36}$/i);
+      expect(pending).not.toHaveProperty('deviceCode');
+      expect(harness.fetchCalls).toHaveLength(1);
+      expect(harness.writtenCredentials).toEqual([]);
+
+      const resumed = await authenticate(
+        clients.httpClient,
+        clients.wsClient,
+        {
+          serverUrl: BASE_URL,
+          pendingAuthId: pending.pendingAuthId,
+          deferCommit: true,
+        },
+        harness.dependencies,
+      );
+
+      expect(resumed).toMatchObject({ method: 'device_auth', token: TEST_JWT });
+      expect(harness.fetchCalls[1]?.url).toBe('http://localhost:5173/api/auth/device/token');
+      expect(harness.writtenCredentials).toEqual([]);
+      resumed.commitCredentials?.();
+      expect(harness.writtenCredentials[0]).toMatchObject({ token: TEST_JWT });
+    });
+
     test('honors the server polling interval during the initial device flow', async () => {
       const clients = createClients();
       const harness = createAuthHarness({
